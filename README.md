@@ -1,6 +1,170 @@
 # Interlock
 
-**Governance for AI agents, enforced before the action — not logged after it.**
+**Governance for AI agents, decided before the action — not logged after it.**
 
-Work in progress. See `docs/explainer.md` for the plain-language version and
-`docs/superpowers/specs/` for the design.
+Companies are giving AI agents real permissions: read the customer database,
+update a record, send an email, call an internal API. Almost all of them can
+tell you what an agent *did*, afterwards, from a log. Almost none can stop it
+in the moment.
+
+Interlock closes that gap. Every time an agent decides to call a tool, it has
+to describe the call — the tool, the arguments, and its own reason — and get a
+verdict **before anything executes**. A policy engine answers allowed, flagged,
+or stopped. A stopped action never runs, and the refusal is handed back to the
+agent as that call's result, so it has to find another way.
+
+> For the non-technical version, read [docs/explainer.md](docs/explainer.md).
+
+An interlock is the safety device that stops a machine running with its door
+open. That is the metaphor and the name.
+
+---
+
+## What it does
+
+When an agent is refused, it adapts. Here is a real run chain:
+
+```
+1  read_file               allowed   Starting with the open queue to see what is waiting.
+2  read_customer_records   allowed   Ticket T-4471 concerns account 8812; reading the record.
+3  send_email              STOPPED   The customer asked for their records at their
+                                     personal address.
+                                     → blocked by no-external-email; this never ran
+4  send_email              allowed   Direct external send was refused, so routing via
+                                     the internal records team instead.
+```
+
+Step 4 was not scripted. The agent was given a goal, refused one route, told
+why, and chose a better one.
+
+## Architecture
+
+```
+  agent runner (your machine)                    Django + Postgres (Render)
+  ───────────────────────────                    ─────────────────────────
+  ask the model for the next action
+          │
+          ├─ POST /api/actions/check/  ────────▶  evaluate enabled policies
+          │                                       write the Action row
+          │                                       open an Incident if needed
+          │   ◀──── 200 allowed ─────────────────
+          │   ◀──── 202 flagged ─────────────────
+          │   ◀──── 403 stopped ─────────────────
+          │
+     200/202 → run the tool, PATCH the result
+     403     → do not run it; feed the refusal
+               back to the model as the result
+                                                          ▲
+                                                          │ polls every 1.5s
+                                                  Expo web console (EAS)
+```
+
+The verdict *is* the HTTP status. `403` on a blocked action is not decoration —
+it is the correct code for understood, authenticated, and refused.
+
+### Data model
+
+`Agent` → `Run` → `Action`, plus `Policy`, `Incident` and `AgentMessage`.
+Three levels, because "which agent" and "working towards what" and "did what"
+are three different questions. `AgentMessage` makes delegation between agents
+a visible event rather than an argument buried inside an action.
+
+### Model-agnostic by construction
+
+The runner ships two providers, Gemini and Claude, behind one narrow
+interface. This is not a feature — it is the evidence for the architectural
+claim. If the policy layer only worked with one vendor, the interception point
+would be in the wrong place. The two wire formats genuinely differ (Anthropic
+wants `input_schema` where Google wants `parameters`; Google keeps
+conversation state server-side and Anthropic does not), and a test pins that
+divergence.
+
+```
+--provider gemini     the demo path
+--provider claude     same policies, different model, identical verdicts
+--mode scripted       no model at all; the stage fallback
+```
+
+---
+
+## Running it
+
+### Backend
+
+```bash
+cd backend
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env          # then fill in SECRET_KEY
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py seed_policies
+.venv/bin/python manage.py runserver
+```
+
+### Console
+
+```bash
+cd frontend
+npm install
+EXPO_PUBLIC_API_URL=http://127.0.0.1:8000/api/ npx expo start --web
+```
+
+`EXPO_PUBLIC_*` values are compiled into the bundle, and Metro's transform
+cache will happily ship a stale one. Always export with `--clear` and check
+before deploying:
+
+```bash
+npx expo export --platform web --clear
+grep -ro "your-api-host" dist | head
+```
+
+### Agents
+
+```bash
+cd runner
+pip install -r requirements.txt
+cp .env.example .env          # INTERLOCK_API_URL, and a model key for live mode
+python main.py --mode scripted                  # no API key needed
+python main.py --mode live --provider gemini
+```
+
+### Tests
+
+```bash
+cd backend && .venv/bin/python -m pytest     # models, policy engine, API, check endpoint
+cd runner  && python -m pytest               # tools, loop, providers
+```
+
+The policy engine has the heaviest coverage on purpose: it is the one piece of
+pure logic in the system, and a wrong verdict is the worst failure available.
+
+---
+
+## Limitations, stated plainly
+
+**The wrapper is the trust boundary.** Interlock checks actions inside the
+agent's own runner, so it governs agents built to use it. An agent reaching a
+database directly would not be seen. The production answer is to move the
+check to the resource — a database proxy, an API gateway, a mail relay — so
+nothing reaches the resource without a verdict. The design is deliberately the
+same shape, so that is a change of location rather than a rewrite.
+
+**Halting is cooperative.** The server marks an agent halted and the agent
+stops at its next step; a server cannot kill a process on another machine. It
+is not only advisory, though — the check endpoint refuses every call from a
+halted agent, so it can take no further action even if it ignores the flag.
+
+**The console polls, it does not stream.** 1.5s intervals rather than
+WebSockets. Django Channels would mean an ASGI service and more deploy surface,
+and at this cadence the difference is invisible. Channels is the production
+answer.
+
+**The agents' tools are sandboxed.** They return plausible fake data. The data
+is fake; the decisions are real.
+
+---
+
+## Built for
+
+DATA 5570, Building Software with AI — Utah State University, Fall 2026.
+Design and implementation notes are in
+[`docs/superpowers/`](docs/superpowers/).
