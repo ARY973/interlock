@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Secrets — never commit
+.env
+*.pem
+
+# Django
+db.sqlite3
+staticfiles/
+
+# Node / Expo
+node_modules/
+dist/
+.expo/
+web-build/
+
+# OS
+.DS_Store
+
+# Execution ledger (scratch)
+.superpowers/
