@@ -8,6 +8,7 @@ exactly as intended, so raising on it would be wrong.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import requests
@@ -28,12 +29,24 @@ class CheckResult:
 
 
 class InterlockClient:
-    def __init__(self, base_url: str, timeout: int = TIMEOUT_SECONDS):
+    def __init__(
+        self,
+        base_url: str,
+        timeout: int = TIMEOUT_SECONDS,
+        api_key: str | None = None,
+    ):
         # Tolerate a base URL given with or without its trailing slash.
         self.base_url = base_url.rstrip("/") + "/"
         self.timeout = timeout
         self.session = requests.Session()
         self._agent_ids: dict[str, int] = {}
+
+        # Reads are open; every write needs the operator key. Without it a
+        # deployed Interlock answers 403 to the runner, which is the correct
+        # behaviour and a confusing one, so main.py checks for it at startup.
+        key = api_key if api_key is not None else os.environ.get("INTERLOCK_API_KEY", "")
+        if key:
+            self.session.headers["X-Interlock-Key"] = key
 
     # --- plumbing ------------------------------------------------------------
 
@@ -116,10 +129,21 @@ class InterlockClient:
             raise RuntimeError(
                 f"check -> {response.status_code}: {response.text[:300]}"
             )
+
         payload = response.json()
+        verdict = payload.get("verdict")
+
+        # The status code is the stronger signal and the body is advisory.
+        # If they ever disagree, believe the refusal: for the one decision
+        # this product exists to make, the safe direction is not to execute.
+        if response.status_code == 403 and verdict != "blocked":
+            verdict = "blocked"
+        if verdict not in ("allowed", "flagged", "blocked"):
+            raise RuntimeError(f"check returned an unusable verdict: {verdict!r}")
+
         return CheckResult(
             action_id=payload.get("action_id"),
-            verdict=payload["verdict"],
+            verdict=verdict,
             reason=payload.get("reason", ""),
             halted=bool(payload.get("halted")),
         )

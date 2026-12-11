@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 
+import { Notice } from '../../components/Notice';
+import { OperatorKey } from '../../components/OperatorKey';
 import { PolicyForm } from '../../components/PolicyForm';
+import { useOperatorKey } from '../../hooks/useOperatorKey';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { usePolling } from '../../hooks/usePolling';
 import {
@@ -56,19 +59,39 @@ export default function PoliciesScreen() {
   usePolling(() => dispatch(fetchPolicies()), 3000);
 
   const policies = useAppSelector((s) => s.policies.data);
+  const readError = useAppSelector((s) => s.policies.error);
+  const { canWrite } = useOperatorKey();
   const [editing, setEditing] = useState<Policy | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // Deleting a rule turns governance off for that case; ask twice.
+  const [confirming, setConfirming] = useState<number | null>(null);
+
+  /**
+   * createAsyncThunk resolves whether the request succeeded or failed, so
+   * every write here has to check. Closing the form on a rejected save shows
+   * the operator a success they did not get.
+   */
+  const runWrite = async (thunk: any, onDone?: () => void) => {
+    setProblem(null);
+    const result = await dispatch(thunk);
+    if (result?.meta?.requestStatus === 'rejected') {
+      setProblem(result.error?.message ?? 'That change was not saved.');
+      return false;
+    }
+    dispatch(fetchPolicies());
+    onDone?.();
+    return true;
+  };
 
   const save = async (values: Partial<Policy>) => {
     setBusy(true);
     try {
-      if (editing && editing !== 'new') {
-        await dispatch(updatePolicy({ id: editing.id, ...values }));
-      } else {
-        await dispatch(createPolicy(values));
-      }
-      setEditing(null);
-      dispatch(fetchPolicies());
+      const thunk =
+        editing && editing !== 'new'
+          ? updatePolicy({ id: editing.id, ...values })
+          : createPolicy(values);
+      await runWrite(thunk, () => setEditing(null));
     } finally {
       setBusy(false);
     }
@@ -77,7 +100,8 @@ export default function PoliciesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: color.panel }}>
       <ScreenHeader title="Policies" note="the rules every action is checked against">
-        {editing === null ? (
+        <OperatorKey />
+        {editing === null && canWrite ? (
           <Pressable
             onPress={() => setEditing('new')}
             style={({ pressed }) => ({
@@ -95,6 +119,9 @@ export default function PoliciesScreen() {
           </Pressable>
         ) : null}
       </ScreenHeader>
+
+      {problem ? <Notice message={problem} /> : null}
+      {readError ? <Notice message={readError} /> : null}
 
       <ScrollView>
         {editing !== null ? (
@@ -133,10 +160,9 @@ export default function PoliciesScreen() {
               {/* One tap. This is operated live, so it must not be a form. */}
               <Switch
                 value={policy.enabled}
+                disabled={!canWrite}
                 onValueChange={(enabled) => {
-                  void dispatch(updatePolicy({ id: policy.id, enabled })).then(() =>
-                    dispatch(fetchPolicies())
-                  );
+                  void runWrite(updatePolicy({ id: policy.id, enabled }));
                 }}
                 trackColor={{ true: color.clear, false: color.line }}
                 accessibilityLabel={`${policy.enabled ? 'Disable' : 'Enable'} ${policy.name}`}
@@ -159,22 +185,34 @@ export default function PoliciesScreen() {
               </Text>
             ) : null}
 
-            <View style={{ flexDirection: 'row', marginTop: space.sm }}>
-              <Pressable onPress={() => setEditing(policy)}>
-                <Text style={{ ...type.small, color: color.muted, marginRight: space.lg }}>
-                  Edit
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  void dispatch(deletePolicy(policy.id)).then(() =>
-                    dispatch(fetchPolicies())
-                  );
-                }}
-              >
-                <Text style={{ ...type.small, color: color.faint }}>Delete</Text>
-              </Pressable>
-            </View>
+            {canWrite ? (
+              <View style={{ flexDirection: 'row', marginTop: space.sm }}>
+                <Pressable onPress={() => setEditing(policy)}>
+                  <Text style={{ ...type.small, color: color.muted, marginRight: space.lg }}>
+                    Edit
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    if (confirming === policy.id) {
+                      void runWrite(deletePolicy(policy.id));
+                      setConfirming(null);
+                    } else {
+                      setConfirming(policy.id);
+                    }
+                  }}
+                >
+                  <Text
+                    style={{
+                      ...type.small,
+                      color: confirming === policy.id ? color.stop : color.faint,
+                    }}
+                  >
+                    {confirming === policy.id ? 'Tap again to delete' : 'Delete'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         ))}
       </ScrollView>

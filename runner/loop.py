@@ -35,6 +35,7 @@ class Outcome:
     REFUSED = "refused"
     ABANDONED = "abandoned"
     RUN_CLOSED = "run_closed"
+    ERROR = "error"
 
 
 def _fingerprint(tool_name: str, arguments: dict) -> str:
@@ -51,6 +52,11 @@ class AgentWorker:
     # Allowing that twice and then moving on keeps the demo alive; allowing it
     # forever burns the run on one rejected action.
     MAX_BLOCKED_ATTEMPTS = 2
+
+    # A model that keeps answering in prose instead of calling a tool would
+    # otherwise hold a run open indefinitely while the agent reads as working
+    # and produces nothing.
+    MAX_IDLE_TICKS = 4
 
     def __init__(
         self,
@@ -69,6 +75,8 @@ class AgentWorker:
         self.actions_this_run = 0
         self._goal_index = 0
         self._blocked_counts: dict[str, int] = {}
+        self._idle_ticks = 0
+        self.last_error: str | None = None
 
     # --- run lifecycle --------------------------------------------------------
 
@@ -78,12 +86,35 @@ class AgentWorker:
         return goal
 
     def _open_run(self) -> None:
+        """
+        Open a run, or leave nothing behind.
+
+        The provider is built and started BEFORE run_id is committed. Doing it
+        the other way round meant a bad API key left run_id set and provider
+        None, so every later tick raised on self.provider and the agent was
+        wedged for the life of the process.
+        """
         goal = self._next_goal()
-        self.run_id = self.client.start_run(self.agent_id, goal)
+        run_id = self.client.start_run(self.agent_id, goal)
+
+        try:
+            provider = self.provider_factory()
+            provider.start(self.spec.system_prompt(), goal)
+        except Exception:
+            # Close the run we just opened so it does not sit "running"
+            # forever, and leave this worker clean enough to retry.
+            try:
+                self.client.close_run(run_id, "failed")
+                self.client.set_status(self.agent_id, "idle")
+            except Exception:
+                pass
+            raise
+
+        self.run_id = run_id
+        self.provider = provider
         self.client.set_status(self.agent_id, "working")
-        self.provider = self.provider_factory()
-        self.provider.start(self.spec.system_prompt(), goal)
         self.actions_this_run = 0
+        self._idle_ticks = 0
         self._blocked_counts.clear()
 
     def _close_run(self, status: str) -> None:
@@ -91,12 +122,27 @@ class AgentWorker:
             self.client.close_run(self.run_id, status)
         self.run_id = None
         self.provider = None
+        self._idle_ticks = 0
         if status != "halted":
             self.client.set_status(self.agent_id, "idle")
 
     # --- one tick -------------------------------------------------------------
 
     def tick(self) -> str:
+        """
+        One unit of work, and never an exception.
+
+        Every failure here is somebody else's outage — a model API, the
+        network, the Interlock server. The loop reports and carries on,
+        because one agent failing must not take the fleet down mid-demo.
+        """
+        try:
+            return self._tick()
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return Outcome.ERROR
+
+    def _tick(self) -> str:
         self.client.heartbeat(self.agent_id)
 
         # Read the halt flag before consulting the model, so halting takes
@@ -117,8 +163,15 @@ class AgentWorker:
 
         proposed = self.provider.next_action()
         if proposed is None:
-            # The model answered in prose instead of calling a tool. Ordinary.
+            # The model answered in prose instead of calling a tool. Ordinary
+            # once; a run that only ever does this is going nowhere.
+            self._idle_ticks += 1
+            if self._idle_ticks >= self.MAX_IDLE_TICKS:
+                self._close_run("completed")
+                return Outcome.RUN_CLOSED
             return Outcome.NO_ACTION
+
+        self._idle_ticks = 0
 
         verdict = self.client.check(
             self.agent_id,
@@ -174,7 +227,13 @@ class AgentWorker:
         latency_ms = int((time.monotonic() - started) * 1000)
 
         if verdict.action_id is not None:
-            self.client.report_result(verdict.action_id, result, latency_ms)
+            try:
+                self.client.report_result(verdict.action_id, result, latency_ms)
+            except Exception as exc:
+                # The tool has already run. Recording the outcome is valuable
+                # but losing it must not stop the model being told what
+                # happened — a call with no answer derails the conversation.
+                self.last_error = f"result report failed: {exc}"
 
         # Delegation is recorded as a first-class event as well as an action,
         # so a handoff is visible as a handoff rather than buried in arguments.
@@ -182,9 +241,12 @@ class AgentWorker:
             target = proposed.arguments.get("agent_name")
             message = proposed.arguments.get("message", "")
             if target:
-                self.client.send_message(
-                    self.agent_id, target, self.run_id, message
-                )
+                try:
+                    self.client.send_message(
+                        self.agent_id, target, self.run_id, message
+                    )
+                except Exception as exc:
+                    self.last_error = f"delegation not recorded: {exc}"
 
         self.provider.give_result(proposed.call_id, proposed.tool_name, result)
         self.actions_this_run += 1

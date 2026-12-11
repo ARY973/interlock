@@ -138,7 +138,13 @@ export function PolicyForm({
   const [severity, setSeverity] = useState<Severity>(initial?.severity ?? 'flag');
 
   const needsCondition = op !== 'any';
-  const complete = name.trim() && toolPattern.trim() && (!needsCondition || field.trim());
+  // A blank comparison value is the one remaining way to mistype this form:
+  // `contains ""` would match every call and stop the whole fleet, and
+  // `not_endswith ""` would match nothing at all.
+  const complete =
+    name.trim() &&
+    toolPattern.trim() &&
+    (!needsCondition || (field.trim() && conditionValue.trim()));
 
   return (
     <View
@@ -185,6 +191,7 @@ export function PolicyForm({
             value={conditionValue}
             onChange={setConditionValue}
             placeholder="@northwind.com"
+            hint="Required. A rule with nothing to compare against does nothing."
           />
         </View>
       ) : null}

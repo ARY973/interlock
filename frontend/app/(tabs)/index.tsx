@@ -1,7 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { ActionRow } from '../../components/ActionRow';
+import { Notice } from '../../components/Notice';
+import { OperatorKey } from '../../components/OperatorKey';
+import { useOperatorKey } from '../../hooks/useOperatorKey';
 import { AgentCard } from '../../components/AgentCard';
 import { StatTile } from '../../components/StatTile';
 import { usePolling } from '../../hooks/usePolling';
@@ -65,6 +68,8 @@ type StreamItem =
 
 export default function LiveScreen() {
   const dispatch = useAppDispatch();
+  const { canWrite } = useOperatorKey();
+  const [writeError, setWriteError] = useState<string | null>(null);
 
   usePolling(() => {
     dispatch(fetchAgents());
@@ -94,10 +99,19 @@ export default function LiveScreen() {
     return counts;
   }, [actions]);
 
-  const toggleHalt = (agent: Agent) =>
-    dispatch(
+  const toggleHalt = async (agent: Agent) => {
+    setWriteError(null);
+    const result = await dispatch(
       setAgentStatus({ id: agent.id, status: agent.status === 'halted' ? 'idle' : 'halted' })
     );
+    // createAsyncThunk resolves on rejection too, so a failed halt would
+    // otherwise look exactly like a successful one.
+    if (setAgentStatus.rejected.match(result)) {
+      setWriteError(result.error.message ?? 'Could not change that agent.');
+    } else {
+      dispatch(fetchAgents());
+    }
+  };
 
   const newestActionId = stream.find((i) => i.kind === 'action')?.kind === 'action'
     ? (stream.find((i) => i.kind === 'action') as { action: Action }).action.id
@@ -119,6 +133,7 @@ export default function LiveScreen() {
         <Text style={{ ...type.label, color: color.muted, marginTop: 2, maxWidth: 620 }}>
           Every action an agent takes is checked against policy before it runs.
         </Text>
+        <OperatorKey />
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: space.lg }}>
           <StatTile value={stats.agents_working} label="working now" />
@@ -143,7 +158,7 @@ export default function LiveScreen() {
             key={agent.id}
             agent={agent}
             actionCount={countsByAgent[agent.id]}
-            onToggleHalt={toggleHalt}
+            onToggleHalt={canWrite ? toggleHalt : undefined}
           />
         ))}
         {agents.length === 0 ? (
@@ -155,22 +170,8 @@ export default function LiveScreen() {
         ) : null}
       </View>
 
-      {error ? (
-        <View
-          style={{
-            paddingVertical: space.sm,
-            paddingHorizontal: space.lg,
-            backgroundColor: color.stopWash,
-            borderBottomWidth: 1,
-            borderBottomColor: color.stop,
-          }}
-        >
-          <Text style={{ ...type.small, color: color.stop }}>
-            Cannot reach the API. Check the backend is running, then this will
-            catch up on its own.
-          </Text>
-        </View>
-      ) : null}
+      {writeError ? <Notice message={writeError} /> : null}
+      {error ? <Notice message={error} /> : null}
 
       <ScrollView style={{ flex: 1 }}>
         {stream.map((item) =>

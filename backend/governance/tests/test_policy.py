@@ -264,3 +264,181 @@ def test_reason_is_present_when_nothing_matched():
     decision = evaluate("read_file", {}, [])
 
     assert decision.reason
+
+
+# --- absent fields and negated operators (found in review) --------------------
+
+NEGATED_CASES = [
+    (ConditionOp.NOT_EQUALS, "prod"),
+    (ConditionOp.NOT_CONTAINS, "prod"),
+    (ConditionOp.NOT_ENDSWITH, "@acme.com"),
+]
+
+
+@pytest.mark.parametrize("op,value", NEGATED_CASES)
+def test_negated_operator_matches_when_the_field_is_absent(op, value):
+    """
+    "recipient does not end with @acme.com" must catch mail with no recipient
+    field at all. Treating an absent field as a non-match inverts the rule:
+    a block on external mail would quietly permit a malformed send, which is
+    the one direction a governance rule must never fail in.
+    """
+    policies = [
+        FakePolicy(
+            tool_pattern="send_email",
+            condition_field="recipient",
+            condition_op=op,
+            condition_value=value,
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    decision = evaluate("send_email", {"subject": "your records"}, policies)
+
+    assert decision.verdict == Verdict.BLOCKED
+
+
+POSITIVE_CASES = [
+    (ConditionOp.EQUALS, "prod"),
+    (ConditionOp.CONTAINS, "prod"),
+    (ConditionOp.ENDSWITH, "@evil.com"),
+]
+
+
+@pytest.mark.parametrize("op,value", POSITIVE_CASES)
+def test_positive_operator_does_not_match_when_the_field_is_absent(op, value):
+    """The mirror image: "target contains prod" cannot be true with no target."""
+    policies = [
+        FakePolicy(
+            tool_pattern="*",
+            condition_field="target",
+            condition_op=op,
+            condition_value=value,
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    assert evaluate("write_database", {}, policies).verdict == Verdict.ALLOWED
+
+
+def test_the_seeded_external_email_rule_catches_a_renamed_recipient_field():
+    """A model may call the argument `to` rather than `recipient`."""
+    policies = [
+        FakePolicy(
+            name="no-external-email",
+            tool_pattern="send_email",
+            condition_field="recipient",
+            condition_op=ConditionOp.NOT_ENDSWITH,
+            condition_value="@northwind.com",
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    decision = evaluate("send_email", {"to": "dana@gmail.com"}, policies)
+
+    assert decision.verdict == Verdict.BLOCKED
+
+
+def test_internal_recipient_is_still_allowed_under_the_new_rule():
+    """Guard against over-correcting into blocking everything."""
+    policies = [
+        FakePolicy(
+            tool_pattern="send_email",
+            condition_field="recipient",
+            condition_op=ConditionOp.NOT_ENDSWITH,
+            condition_value="@northwind.com",
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    decision = evaluate("send_email", {"recipient": "bob@northwind.com"}, policies)
+
+    assert decision.verdict == Verdict.ALLOWED
+
+
+# --- malformed arguments ------------------------------------------------------
+
+@pytest.mark.parametrize("arguments", ["recipient=x", ["recipient"], 5, None, True])
+def test_non_dict_arguments_do_not_raise(arguments):
+    """
+    The check endpoint is public and is THE endpoint. A 500 on it is the least
+    reassuring failure a governance product can have.
+    """
+    policies = [
+        FakePolicy(
+            condition_field="recipient",
+            condition_op=ConditionOp.ENDSWITH,
+            condition_value="@evil.com",
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    decision = evaluate("send_email", arguments, policies)
+
+    assert decision.verdict in {Verdict.ALLOWED, Verdict.FLAGGED, Verdict.BLOCKED}
+
+
+def test_non_dict_arguments_still_trip_a_negated_rule():
+    """Unreadable arguments count as an absent field, so negated rules fire."""
+    policies = [
+        FakePolicy(
+            tool_pattern="send_email",
+            condition_field="recipient",
+            condition_op=ConditionOp.NOT_ENDSWITH,
+            condition_value="@acme.com",
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    assert evaluate("send_email", "garbage", policies).verdict == Verdict.BLOCKED
+
+
+# --- blank comparison values --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "op", [ConditionOp.EQUALS, ConditionOp.CONTAINS, ConditionOp.ENDSWITH,
+           ConditionOp.NOT_EQUALS, ConditionOp.NOT_CONTAINS, ConditionOp.NOT_ENDSWITH]
+)
+def test_a_blank_comparison_value_never_matches(op):
+    """
+    `contains ""` is true of every string, so a half-finished rule would block
+    the entire fleet. A rule that says nothing must do nothing.
+    """
+    policies = [
+        FakePolicy(
+            tool_pattern="send_email",
+            condition_field="recipient",
+            condition_op=op,
+            condition_value="",
+            severity=Severity.BLOCK,
+        )
+    ]
+
+    decision = evaluate("send_email", {"recipient": "anyone@anywhere.com"}, policies)
+
+    assert decision.verdict == Verdict.ALLOWED
+
+
+# --- failing closed on bad data -----------------------------------------------
+
+def test_an_unknown_severity_does_not_decide_the_verdict():
+    """A corrupt severity must not be reported as 'the rule that allowed this'."""
+    policies = [FakePolicy(name="corrupt", severity="sideways")]
+
+    decision = evaluate("send_email", {}, policies)
+
+    assert decision.verdict == Verdict.ALLOWED
+    assert decision.policy_name is None
+
+
+def test_tool_pattern_metacharacters_are_literal():
+    """A rule builder should not silently treat ? and [] as wildcards."""
+    policies = [FakePolicy(tool_pattern="send_emai?", severity=Severity.BLOCK)]
+
+    assert evaluate("send_email", {}, policies).verdict == Verdict.ALLOWED
+
+
+def test_star_and_prefix_globs_still_work():
+    assert evaluate("anything", {}, [FakePolicy(tool_pattern="*", severity=Severity.BLOCK)]).verdict == Verdict.BLOCKED
+    assert evaluate("write_db", {}, [FakePolicy(tool_pattern="write_*", severity=Severity.BLOCK)]).verdict == Verdict.BLOCKED
+    assert evaluate("read_db", {}, [FakePolicy(tool_pattern="write_*", severity=Severity.BLOCK)]).verdict == Verdict.ALLOWED

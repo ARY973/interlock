@@ -29,6 +29,10 @@ services:
         value: "False"
       - key: ALLOWED_HOSTS
         sync: false
+      # Shared secret for every write. Reads stay open; see
+      # governance/permissions.py. Copy this value into runner/.env.
+      - key: INTERLOCK_API_KEY
+        generateValue: true
       - key: CORS_ALLOWED_ORIGINS
         sync: false
       - key: PYTHON_VERSION

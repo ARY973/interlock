@@ -9,6 +9,7 @@ is setup and follow-through.
 - [ ] Console loads at the EAS URL with no console errors
 - [ ] `cd runner && python main.py --mode live --provider gemini` tested once today
 - [ ] Database reset so the stream starts empty (`manage.py flush`, then `seed_policies`)
+- [ ] **Console unlocked** — enter the operator key once; writes are refused without it
 - [ ] Backup recording open in a second tab, in case the room's network fails
 - [ ] Terminal font size up — people at the back read the runner output too
 
@@ -62,35 +63,39 @@ is the answer to "what on earth was it doing" without guessing.
 
 ### 7 — Halt it (30s)
 
-Go back to Live. Halt ops-agent. Watch it stop within one tick.
+Go back to Live. Halt **ops-agent**. Watch it stop within one tick, and its
+lamp go red.
 
 Say the honest version: halt is cooperative — the server marks the agent and
 the agent stops at its next step, because a server cannot kill a process on
 another machine. But the check endpoint also refuses everything a halted
 agent sends, so it can take no further action regardless.
 
-### 8 — Change the rule, live (45s)
+Resume it before moving on.
 
-Resume ops-agent. Go to Policies and switch **no-external-email** off.
+### 8 — Change the rule, live (45s) — then keep talking
 
-Wait. The next external send goes straight through, green.
+Go to Policies. Switch **no-external-email** off.
 
-Switch it back on. One tap, no typing — this is why the condition is a
-dropdown and not a JSON box.
+Say what will happen rather than waiting for it: *the agents are told not to
+retry something they have been refused, so the blocked call will not come
+back immediately. The next time any agent reaches an external send, it will
+go through — and you will see it turn green.*
 
-Say the line: **the rule is doing the work, not a hardcoded restriction.**
+Then **move straight to beat 9 and keep the Live screen visible**. The green
+`send_email` to a gmail address usually lands while you are talking through
+the architecture. Point at it when it does; if it does not, it changes
+nothing — the point was made by the rule changing, not by the timing.
 
-### 9 — Architecture and the honest caveats (60s)
+Switch the rule back on at the end.
 
-One slide. Then the three limitations, said out loud rather than waited for:
-
-- the wrapper is the trust boundary; production enforcement belongs at the
-  resource — a database proxy, an API gateway
-- halting is cooperative, for the reason above
-- the console polls at 1.5s rather than streaming; Channels is the production
-  answer and was not worth the deploy surface this week
-
-Close on the live URL.
+> Why this beat is staged this way: the agent that sends external mail is
+> **support-agent**, not ops-agent. And three separate mechanisms stop an
+> immediate retry — the system prompt tells the model not to repeat a refused
+> call, the scripted provider drops refused steps, and two identical refusals
+> abandon the run. So the effect appears on the next run that reaches that
+> step, roughly 45–90 seconds later. Fighting that on stage would look like
+> something is broken. Talking over it looks like confidence.
 
 ---
 
@@ -102,6 +107,8 @@ Close on the live URL.
 | Render is cold or down | Switch to the recorded video. Do not debug on stage. |
 | Room network is dead | Recorded video. Scripted mode does not help: the runner still has to reach the API. |
 | Beat 5 does not fire within ~3 minutes | Move to beat 7, then come back. Or run `--mode scripted`, where the external send is step 3 of a fixed sequence. |
+| The console will not let you halt or change a policy | You are not unlocked. Enter the operator key — the banner under the title has the control, and the key is the `INTERLOCK_API_KEY` value in the Render dashboard. |
+| An agent shows "No heartbeat" | The runner has stopped. Restart it; the dashboard catches up on its own. |
 
 ## Questions worth pre-loading
 
@@ -116,3 +123,12 @@ the main limitation. See beat 9.
 **"Could the agent lie about what it is doing?"** It could misdescribe its
 reasoning. It cannot misdescribe the call, because the arguments it sends to
 the check are the same object the tool receives.
+
+**"Anyone with the link can change your rules, surely?"** No — reads are open,
+every write needs an operator key. That was a real hole found in review and
+closed; the README says so.
+
+**"What if the rule names an argument the model doesn't send?"** Prohibitions
+fail closed. A rule saying "recipient does not end with our domain" catches a
+send with no recipient field at all, because the alternative is that renaming
+an argument silently bypasses the rule.

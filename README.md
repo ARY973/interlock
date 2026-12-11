@@ -60,7 +60,23 @@ why, and chose a better one.
 ```
 
 The verdict *is* the HTTP status. `403` on a blocked action is not decoration —
-it is the correct code for understood, authenticated, and refused.
+it is the correct code for understood and refused.
+
+### Who may change things
+
+Reads are open to anyone with the link: a governance console nobody can watch
+is not much of one. **Every write needs an operator key**, sent as
+`X-Interlock-Key` — because the policy table *is* the product, and a stranger
+who can set a blocking rule to `log` has silently turned the governance off.
+
+The runner reads the key from its environment. The console asks for it once
+and keeps it in the browser; it is never compiled into the published bundle,
+because a secret in public JavaScript is not a secret. A deployment with no
+key configured refuses every write rather than allowing them.
+
+This is a shared secret, not user accounts — proportionate to one operator,
+one runner, and a public read-only audience. Per-user identity is what the
+Supabase work would add.
 
 ### Data model
 
@@ -160,6 +176,16 @@ answer.
 
 **The agents' tools are sandboxed.** They return plausible fake data. The data
 is fake; the decisions are real.
+
+**A rule cannot be scoped to one agent.** Policies apply fleet-wide; there is
+no way to say "only ops-agent may write to production". The `Policy` model
+would need an optional agent foreign key, and the engine a fourth matching
+term.
+
+**`allowed_tools` on an agent is advisory.** It is named in the agent's prompt
+but every provider is handed every tool, so a determined model can reach for
+one its role does not list. Policy is what actually constrains tool use, which
+is the correct place for it, but the prompt currently implies otherwise.
 
 ---
 

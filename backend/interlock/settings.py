@@ -31,6 +31,17 @@ DEBUG = os.environ.get("DEBUG", "False") == "True"
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 
+# Render (and most PaaS) terminate TLS upstream and forward the original
+# scheme. Without this Django believes every request is http, and the admin
+# login fails its CSRF origin check against an https Origin header.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_TRUSTED_ORIGINS = [
+    f"https://{host}" for host in ALLOWED_HOSTS if host not in ("localhost", "127.0.0.1")
+]
+
+# Shared secret for every write. Reads stay open; see governance/permissions.py.
+INTERLOCK_API_KEY = os.environ.get("INTERLOCK_API_KEY", "")
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -115,8 +126,18 @@ WHITENOISE_AUTOREFRESH = DEBUG
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
-    "DEFAULT_RENDERER_CLASSES": [
-        "rest_framework.renderers.JSONRenderer",
-        "rest_framework.renderers.BrowsableAPIRenderer",
+    "DEFAULT_PERMISSION_CLASSES": [
+        "governance.permissions.ReadOnlyOrOperatorKey",
     ],
+    # The browsable API is a pleasant way to read the API in development. In
+    # production it turns every destructive endpoint into a clickable form, so
+    # it is served only when DEBUG is on.
+    "DEFAULT_RENDERER_CLASSES": (
+        [
+            "rest_framework.renderers.JSONRenderer",
+            "rest_framework.renderers.BrowsableAPIRenderer",
+        ]
+        if DEBUG
+        else ["rest_framework.renderers.JSONRenderer"]
+    ),
 }

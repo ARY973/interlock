@@ -122,6 +122,18 @@ class ActionCheckSerializer(serializers.Serializer):
     arguments = serializers.JSONField(required=False, default=dict)
     reasoning = serializers.CharField(required=False, allow_blank=True, default="")
 
+    def validate_arguments(self, value):
+        """
+        Arguments must be an object. A string or list here is a client bug,
+        and this endpoint is public enough that it must answer 400 rather
+        than 500.
+        """
+        if not isinstance(value, dict):
+            raise serializers.ValidationError(
+                "Expected an object mapping argument names to values."
+            )
+        return value
+
     def validate(self, attrs):
         run, agent = attrs["run"], attrs["agent"]
 

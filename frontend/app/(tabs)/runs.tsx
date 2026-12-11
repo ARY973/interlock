@@ -1,6 +1,7 @@
 import { Link } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { Notice } from '../../components/Notice';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { usePolling } from '../../hooks/usePolling';
 import { fetchRuns, useAppDispatch, useAppSelector } from '../../store';
@@ -19,6 +20,7 @@ export default function RunsScreen() {
   usePolling(() => dispatch(fetchRuns()), 3000);
 
   const runs = useAppSelector((s) => s.runs.data);
+  const error = useAppSelector((s) => s.runs.error);
   const loaded = useAppSelector((s) => s.runs.loaded);
 
   return (
@@ -27,6 +29,7 @@ export default function RunsScreen() {
         title="Runs"
         note="one agent, one goal, every action it took on the way"
       />
+      {error ? <Notice message={error} /> : null}
       <ScrollView>
         {runs.map((run) => (
           <Link key={run.id} href={`/run/${run.id}`} asChild>

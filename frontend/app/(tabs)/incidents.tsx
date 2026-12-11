@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { Notice } from '../../components/Notice';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { usePolling } from '../../hooks/usePolling';
@@ -24,16 +25,25 @@ export default function IncidentsScreen() {
   usePolling(() => dispatch(fetchIncidents()), 2000);
 
   const incidents = useAppSelector((s) => s.incidents.data);
+  const error = useAppSelector((s) => s.incidents.error);
   const loaded = useAppSelector((s) => s.incidents.loaded);
   const [notes, setNotes] = useState<Record<number, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
 
   const open = incidents.filter((i) => i.status !== 'resolved');
   const resolved = incidents.filter((i) => i.status === 'resolved');
 
-  const resolve = (id: number) =>
-    dispatch(resolveIncident({ id, status: 'resolved', note: notes[id] ?? '' })).then(() =>
-      dispatch(fetchIncidents())
+  const resolve = async (id: number) => {
+    setProblem(null);
+    const result = await dispatch(
+      resolveIncident({ id, status: 'resolved', note: notes[id] ?? '' })
     );
+    if (resolveIncident.rejected.match(result)) {
+      setProblem(result.error.message ?? 'That incident was not updated.');
+      return;
+    }
+    dispatch(fetchIncidents());
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: color.panel }}>
@@ -41,6 +51,8 @@ export default function IncidentsScreen() {
         title="Review"
         note={`${open.length} ${open.length === 1 ? 'action needs' : 'actions need'} a decision`}
       />
+      {problem ? <Notice message={problem} /> : null}
+      {error ? <Notice message={error} /> : null}
       <ScrollView>
         {open.map((incident) => (
           <View

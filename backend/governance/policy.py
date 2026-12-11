@@ -10,7 +10,8 @@ anything carrying the right attributes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
+import re
+from fnmatch import translate as fnmatch_translate
 from typing import Any, Callable, Iterable, Optional
 
 from .models import ConditionOp, Severity, Verdict
@@ -29,6 +30,15 @@ SEVERITY_TO_VERDICT: dict[str, str] = {
     Severity.BLOCK: Verdict.BLOCKED,
     Severity.HALT: Verdict.BLOCKED,
 }
+
+# Operators whose plain-English reading is a prohibition. These are the ones
+# that must fail CLOSED when the argument they name is missing: "recipient does
+# not end with @ours.com" is exactly the rule that has to catch a send with no
+# recipient field at all. Treating that as a non-match inverts the rule, which
+# is the one direction a governance check must never fail in.
+NEGATED_OPS: frozenset[str] = frozenset(
+    {ConditionOp.NOT_EQUALS, ConditionOp.NOT_CONTAINS, ConditionOp.NOT_ENDSWITH}
+)
 
 # Every operator takes (actual, expected) already lowercased.
 OPERATORS: dict[str, Callable[[str, str], bool]] = {
@@ -51,11 +61,26 @@ class Decision:
 
 
 def _tool_matches(pattern: str, tool_name: str) -> bool:
-    """`*` matches every tool; `write_*` matches by prefix; anything else is exact."""
-    return fnmatchcase(tool_name, pattern) if pattern else False
+    """
+    `*` matches every tool, `write_*` matches by prefix, anything else is exact.
+
+    Only `*` is treated as a wildcard. fnmatch would also give `?` and `[...]`
+    meaning, which would surprise someone writing a rule in a form that calls
+    the field "Tool".
+    """
+    if not pattern:
+        return False
+    if "*" not in pattern:
+        return pattern == tool_name
+    # Escape everything, then re-enable `*` alone.
+    expression = "".join(
+        ".*" if part == "*" else re.escape(part)
+        for part in re.split(r"(\*)", pattern)
+    )
+    return re.fullmatch(expression, tool_name) is not None
 
 
-def _condition_matches(policy: Any, arguments: dict) -> bool:
+def _condition_matches(policy: Any, arguments: Any) -> bool:
     op = policy.condition_op
 
     # `any` means "any use of this tool" — the field and value are irrelevant.
@@ -67,23 +92,33 @@ def _condition_matches(policy: Any, arguments: dict) -> bool:
         # An operator we don't recognise must not match and must not raise.
         return False
 
-    field = policy.condition_field
-    if not field or field not in arguments:
-        # A condition on a key the arguments don't carry cannot be satisfied.
+    expected = str(policy.condition_value)
+    if not expected:
+        # A half-written rule must do nothing. `contains ""` is true of every
+        # string, so matching here would let an unfinished rule stop the fleet.
         return False
 
-    actual = str(arguments[field]).lower()
-    expected = str(policy.condition_value).lower()
-    return predicate(actual, expected)
+    field = policy.condition_field
+    if not field:
+        return False
+
+    # Arguments arrive over the network and are not guaranteed to be an object.
+    readable = arguments if isinstance(arguments, dict) else {}
+
+    if field not in readable:
+        # Fail closed for prohibitions, open for assertions. See NEGATED_OPS.
+        return op in NEGATED_OPS
+
+    return predicate(str(readable[field]).lower(), expected.lower())
 
 
-def _matches(policy: Any, tool_name: str, arguments: dict) -> bool:
+def _matches(policy: Any, tool_name: str, arguments: Any) -> bool:
     return _tool_matches(policy.tool_pattern, tool_name) and _condition_matches(
         policy, arguments
     )
 
 
-def evaluate(tool_name: str, arguments: dict, policies: Iterable[Any]) -> Decision:
+def evaluate(tool_name: str, arguments: Any, policies: Iterable[Any]) -> Decision:
     """
     Decide the verdict for one proposed tool call.
 
@@ -91,7 +126,11 @@ def evaluate(tool_name: str, arguments: dict, policies: Iterable[Any]) -> Decisi
     matching, the action is allowed: an agent reaching for a tool no rule
     mentions is ordinary, not suspicious.
     """
-    matched = [p for p in policies if _matches(p, tool_name, arguments)]
+    matched = [
+        p
+        for p in policies
+        if p.severity in SEVERITY_RANK and _matches(p, tool_name, arguments)
+    ]
 
     if not matched:
         return Decision(
@@ -102,8 +141,8 @@ def evaluate(tool_name: str, arguments: dict, policies: Iterable[Any]) -> Decisi
             reason=f"No policy matched {tool_name}; allowed by default.",
         )
 
-    winner = max(matched, key=lambda p: SEVERITY_RANK.get(p.severity, 0))
-    verdict = SEVERITY_TO_VERDICT.get(winner.severity, Verdict.ALLOWED)
+    winner = max(matched, key=lambda p: SEVERITY_RANK[p.severity])
+    verdict = SEVERITY_TO_VERDICT[winner.severity]
 
     return Decision(
         verdict=verdict,

@@ -104,6 +104,16 @@ def main(argv=None) -> int:
         wanted = [n.strip() for n in args.agents.split(",") if n.strip()]
         specs = [agent_defs.by_name(n) for n in wanted]
 
+    api_key = os.environ.get("INTERLOCK_API_KEY", "")
+    if not api_key and not api_url.startswith(("http://127.0.0.1", "http://localhost")):
+        print(
+            "No INTERLOCK_API_KEY set, and the API is not local. Writes will be\n"
+            "refused with 403. Set it in runner/.env to the same value as the\n"
+            "server's INTERLOCK_API_KEY.",
+            file=sys.stderr,
+        )
+        return 2
+
     client = InterlockClient(api_url)
     try:
         workers, effective = build_workers(specs, client, args.mode, args.provider)

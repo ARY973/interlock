@@ -12,6 +12,20 @@ import type { Agent } from '../store/types';
  * by a hairline. The halt control sits here because this is where a person
  * looks when they want to stop something.
  */
+/**
+ * How long without a heartbeat before "working" stops being believable.
+ *
+ * The runner beats on every tick, which is about every five seconds across
+ * the fleet. Three agents means roughly fifteen seconds between an
+ * individual agent's beats, so this allows for a slow tick and then says so.
+ */
+const HEARTBEAT_STALE_MS = 45_000;
+
+function heartbeatIsStale(agent: Agent): boolean {
+  if (agent.status !== 'working' || !agent.last_heartbeat_at) return false;
+  return Date.now() - new Date(agent.last_heartbeat_at).getTime() > HEARTBEAT_STALE_MS;
+}
+
 export function AgentCard({
   agent,
   onToggleHalt,
@@ -22,6 +36,9 @@ export function AgentCard({
   actionCount?: number;
 }) {
   const halted = agent.status === 'halted';
+  // A dashboard that says "working" about a process that died is worse than
+  // one that says nothing. The server records the heartbeat for exactly this.
+  const stale = heartbeatIsStale(agent);
   // Tracked by hand: this RN version's Pressable state has no `focused`,
   // and keyboard focus must stay visible.
   const [focused, setFocused] = useState(false);
@@ -38,19 +55,25 @@ export function AgentCard({
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <StatusDot status={agent.status} />
+        <StatusDot status={stale ? 'idle' : agent.status} />
         <Text style={{ ...type.heading, color: color.text, marginLeft: space.sm }}>
           {agent.name}
         </Text>
       </View>
 
       <Text
-        style={{ ...type.small, color: halted ? color.stop : color.muted, marginTop: space.xs }}
+        style={{
+          ...type.small,
+          color: halted ? color.stop : stale ? color.caution : color.muted,
+          marginTop: space.xs,
+        }}
         numberOfLines={2}
       >
         {halted
           ? 'Halted — taking no further actions'
-          : agent.current_goal ?? 'Waiting for work'}
+          : stale
+            ? 'No heartbeat — the runner has stopped'
+            : agent.current_goal ?? 'Waiting for work'}
       </Text>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: space.sm }}>

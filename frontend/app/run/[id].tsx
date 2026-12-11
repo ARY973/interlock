@@ -1,8 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect } from 'react';
+import { useCallback } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { VerdictBadge } from '../../components/VerdictBadge';
+import { usePolling } from '../../hooks/usePolling';
 import { fetchRunDetail, useAppDispatch, useAppSelector } from '../../store';
 import { color, space, type, verdictColor } from '../../theme';
 
@@ -20,9 +21,14 @@ export default function RunDetailScreen() {
   const run = useAppSelector((s) => s.runDetail.data);
   const error = useAppSelector((s) => s.runDetail.error);
 
-  useEffect(() => {
-    if (id) dispatch(fetchRunDetail(Number(id)));
-  }, [id, dispatch]);
+  // Polled, not fetched once: the demo keeps a chain open on a run that is
+  // still going, and a frozen chain would undercut the point.
+  usePolling(
+    useCallback(() => {
+      if (id) dispatch(fetchRunDetail(Number(id)));
+    }, [id, dispatch]),
+    2500
+  );
 
   if (error) {
     return (
