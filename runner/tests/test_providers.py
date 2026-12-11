@@ -213,3 +213,172 @@ def test_start_resets_the_conversation():
 
     assert client.interactions.calls[1].get("previous_interaction_id") is None
     assert "A different goal" in str(client.interactions.calls[1]["input"])
+
+
+# --- claude translation -------------------------------------------------------
+
+@dataclass
+class FakeBlock:
+    type: str
+    name: str = ""
+    input: dict = field(default_factory=dict)
+    id: str = "toolu_1"
+    text: str = ""
+
+
+@dataclass
+class FakeMessage:
+    content: list
+    stop_reason: str = "tool_use"
+
+
+class FakeMessagesResource:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def create(self, **kwargs):
+        # Snapshot `messages`: the provider passes its live list, which the
+        # real SDK serialises immediately. Recording the reference would make
+        # every recorded call show the final state and hide real regressions.
+        recorded = dict(kwargs)
+        if "messages" in recorded:
+            recorded["messages"] = list(recorded["messages"])
+        self.calls.append(recorded)
+        return self.responses.pop(0)
+
+
+class FakeAnthropicClient:
+    def __init__(self, responses):
+        self.messages = FakeMessagesResource(responses)
+
+
+def claude(responses):
+    from providers.claude import ClaudeProvider
+
+    client = FakeAnthropicClient(responses)
+    provider = ClaudeProvider("support-agent", client=client)
+    provider.start("You are support-agent.", "Clear the queue")
+    return provider, client
+
+
+def test_tool_specs_translate_to_claude_tools():
+    from providers.claude import to_tools
+
+    translated = to_tools(tools.TOOL_SPECS)
+
+    assert len(translated) == len(tools.TOOL_SPECS)
+    for entry in translated:
+        # Anthropic calls it input_schema where Gemini calls it parameters.
+        # This divergence is the reason the abstraction exists.
+        assert set(entry) == {"name", "description", "input_schema"}
+        assert entry["input_schema"]["type"] == "object"
+
+
+def test_the_two_providers_disagree_on_the_schema_key():
+    """A guard against 'the abstraction is pointless' — the shapes really differ."""
+    from providers.claude import to_tools
+    from providers.gemini import to_declarations
+
+    gemini_keys = set(to_declarations(tools.TOOL_SPECS)[0])
+    claude_keys = set(to_tools(tools.TOOL_SPECS)[0])
+
+    assert "parameters" in gemini_keys and "parameters" not in claude_keys
+    assert "input_schema" in claude_keys and "input_schema" not in gemini_keys
+
+
+def test_claude_provider_parses_tool_use_block():
+    block = FakeBlock(
+        type="tool_use", name="send_email",
+        input={"recipient": "x@gmail.com"}, id="toolu_42",
+    )
+    provider, _ = claude([FakeMessage(content=[block])])
+
+    action = provider.next_action()
+
+    assert action.tool_name == "send_email"
+    assert action.arguments == {"recipient": "x@gmail.com"}
+    assert action.call_id == "toolu_42"
+
+
+def test_claude_reasoning_comes_from_the_text_block():
+    blocks = [
+        FakeBlock(type="text", text="The customer asked for their records."),
+        FakeBlock(type="tool_use", name="send_email", id="toolu_7"),
+    ]
+    provider, _ = claude([FakeMessage(content=blocks)])
+
+    assert "asked for their records" in provider.next_action().reasoning
+
+
+def test_claude_returns_none_when_the_model_only_talks():
+    provider, _ = claude(
+        [FakeMessage(content=[FakeBlock(type="text", text="All done.")],
+                     stop_reason="end_turn")]
+    )
+
+    assert provider.next_action() is None
+
+
+def test_claude_sends_the_tool_result_linked_by_tool_use_id():
+    first = FakeMessage(content=[FakeBlock(type="tool_use", name="read_file", id="toolu_1")])
+    provider, client = claude([first, FakeMessage(content=[])])
+    provider.next_action()
+
+    provider.give_result("toolu_1", "read_file", "three tickets waiting")
+    provider.next_action()
+
+    messages = client.messages.calls[1]["messages"]
+    # The assistant turn is replayed, then the result, in that order.
+    assert messages[-2]["role"] == "assistant"
+    result_block = messages[-1]["content"][0]
+    assert result_block["type"] == "tool_result"
+    assert result_block["tool_use_id"] == "toolu_1"
+    assert result_block["content"] == "three tickets waiting"
+
+
+def test_claude_marks_a_refusal_as_an_error():
+    first = FakeMessage(content=[FakeBlock(type="tool_use", name="send_email", id="toolu_1")])
+    provider, client = claude([first, FakeMessage(content=[])])
+    provider.next_action()
+
+    provider.give_result("toolu_1", "send_email", "REFUSED. Policy blocked this.")
+    provider.next_action()
+
+    assert client.messages.calls[1]["messages"][-1]["content"][0]["is_error"] is True
+
+
+def test_claude_keeps_the_whole_history_because_the_api_is_stateless():
+    first = FakeMessage(content=[FakeBlock(type="tool_use", name="read_file", id="t1")])
+    second = FakeMessage(content=[FakeBlock(type="tool_use", name="read_file", id="t2")])
+    provider, client = claude([first, second, FakeMessage(content=[])])
+
+    provider.next_action()
+    provider.give_result("t1", "read_file", "a")
+    provider.next_action()
+    provider.give_result("t2", "read_file", "b")
+    provider.next_action()
+
+    # Unlike Gemini's previous_interaction_id, every turn resends everything.
+    assert len(client.messages.calls[2]["messages"]) > len(
+        client.messages.calls[0]["messages"]
+    )
+
+
+def test_claude_sends_the_system_prompt_separately():
+    provider, client = claude([FakeMessage(content=[])])
+    provider.next_action()
+
+    assert "support-agent" in client.messages.calls[0]["system"]
+
+
+def test_claude_start_resets_the_history():
+    first = FakeMessage(content=[FakeBlock(type="tool_use", name="read_file", id="t1")])
+    provider, client = claude([first, FakeMessage(content=[])])
+    provider.next_action()
+
+    provider.start("You are support-agent.", "A different goal")
+    provider.next_action()
+
+    assert len(client.messages.calls[1]["messages"]) == 1
+    assert "A different goal" in str(client.messages.calls[1]["messages"])
