@@ -13,6 +13,8 @@ from rest_framework.decorators import action as drf_action
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from django.db import transaction
+
 from .models import (
     Action,
     Agent,
@@ -22,9 +24,13 @@ from .models import (
     IncidentStatus,
     Policy,
     Run,
+    RunStatus,
+    Severity,
     Verdict,
 )
+from .policy import evaluate
 from .serializers import (
+    ActionCheckSerializer,
     ActionSerializer,
     AgentMessageSerializer,
     AgentSerializer,
@@ -37,6 +43,15 @@ from .serializers import (
 # The Live screen polls the action stream every 1.5s. Cap the default page so a
 # long-running demo does not grow the payload without bound.
 DEFAULT_ACTION_LIMIT = 100
+
+# The verdict is the answer, and the status code is how the answer is delivered.
+# 403 for a blocked action is not decoration: it is the correct code for
+# "understood, authenticated, and refused".
+VERDICT_STATUS = {
+    Verdict.ALLOWED: status.HTTP_200_OK,
+    Verdict.FLAGGED: status.HTTP_202_ACCEPTED,
+    Verdict.BLOCKED: status.HTTP_403_FORBIDDEN,
+}
 
 
 class AgentViewSet(viewsets.ModelViewSet):
@@ -120,6 +135,71 @@ class ActionViewSet(
     def perform_update(self, serializer):
         """The runner reports back after executing; stamp when that happened."""
         serializer.save(executed_at=timezone.now())
+
+    @drf_action(detail=False, methods=["post"])
+    def check(self, request):
+        """
+        Decide a proposed action before it runs. This is the product.
+
+        The row is written whatever the verdict, because a refused attempt is
+        the most important thing to have a record of.
+        """
+        payload = ActionCheckSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+
+        agent, run = data["agent"], data["run"]
+
+        # Halt is enforced here as well as in the runner's own loop. A halted
+        # agent that keeps calling is exactly the case cooperation does not cover.
+        if agent.status == AgentStatus.HALTED:
+            return Response(
+                {
+                    "action_id": None,
+                    "verdict": Verdict.BLOCKED,
+                    "policy": None,
+                    "reason": f"Agent '{agent.name}' is halted and cannot act.",
+                    "halted": True,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        decision = evaluate(
+            data["tool_name"], data["arguments"], Policy.objects.filter(enabled=True)
+        )
+        halting = decision.severity == Severity.HALT
+
+        with transaction.atomic():
+            created = Action.objects.create(
+                run=run,
+                sequence=Action.objects.filter(run=run).count() + 1,
+                tool_name=data["tool_name"],
+                arguments=data["arguments"],
+                verdict=decision.verdict,
+                policy_id=decision.policy_id,
+                reasoning=data["reasoning"],
+            )
+
+            # A human only needs telling when something was flagged or refused.
+            if decision.verdict != Verdict.ALLOWED:
+                Incident.objects.create(action=created)
+
+            if halting:
+                Agent.objects.filter(pk=agent.pk).update(status=AgentStatus.HALTED)
+                Run.objects.filter(pk=run.pk, status=RunStatus.RUNNING).update(
+                    status=RunStatus.HALTED, ended_at=timezone.now()
+                )
+
+        return Response(
+            {
+                "action_id": created.id,
+                "verdict": decision.verdict,
+                "policy": decision.policy_name,
+                "reason": decision.reason,
+                "halted": halting,
+            },
+            status=VERDICT_STATUS[decision.verdict],
+        )
 
 
 class AgentMessageViewSet(viewsets.ModelViewSet):

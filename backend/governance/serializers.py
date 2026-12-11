@@ -106,3 +106,33 @@ class IncidentSerializer(serializers.ModelSerializer):
             "created_at", "resolved_at",
         ]
         read_only_fields = ["id", "action", "created_at", "resolved_at"]
+
+
+class ActionCheckSerializer(serializers.Serializer):
+    """
+    The request an agent makes before it acts.
+
+    Note what is absent: no verdict, no policy. The agent describes what it
+    wants to do and why; it does not get a say in the answer.
+    """
+
+    agent = serializers.PrimaryKeyRelatedField(queryset=Agent.objects.all())
+    run = serializers.PrimaryKeyRelatedField(queryset=Run.objects.all())
+    tool_name = serializers.CharField(max_length=100)
+    arguments = serializers.JSONField(required=False, default=dict)
+    reasoning = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        run, agent = attrs["run"], attrs["agent"]
+
+        if run.agent_id != agent.id:
+            raise serializers.ValidationError(
+                {"agent": f"Run {run.id} belongs to {run.agent.name}, not {agent.name}."}
+            )
+
+        if run.status != RunStatus.RUNNING:
+            raise serializers.ValidationError(
+                {"run": f"Run {run.id} is {run.status}; it cannot accept new actions."}
+            )
+
+        return attrs
