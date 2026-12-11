@@ -25,3 +25,6 @@ web-build/
 
 # Execution ledger (scratch)
 .superpowers/
+
+# Local preview bundles
+.preview.tar.gz
