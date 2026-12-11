@@ -92,6 +92,21 @@ class RunViewSet(viewsets.ModelViewSet):
             qs = qs.filter(agent_id=agent)
         return qs
 
+    def perform_update(self, serializer):
+        """
+        Stamp ended_at when a run stops, and clear it if one is reopened.
+
+        A finished run with no ended_at reads as still going on the dashboard,
+        which is the one thing the Live screen must never get wrong.
+        """
+        new_status = serializer.validated_data.get("status")
+        if new_status is None:
+            serializer.save()
+        elif new_status == RunStatus.RUNNING:
+            serializer.save(ended_at=None)
+        else:
+            serializer.save(ended_at=timezone.now())
+
 
 class ActionViewSet(
     mixins.ListModelMixin,

@@ -291,3 +291,36 @@ def test_stats_returns_the_five_counters(client, agent, run):
         "blocked": 1,
         "open_incidents": 1,
     }
+
+
+# --- run closing (found while integrating the runner) -------------------------
+
+@pytest.mark.django_db
+def test_closing_a_run_stamps_ended_at(client, run):
+    """A run with no ended_at reads as still going on the dashboard."""
+    response = client.patch(
+        f"/api/runs/{run.id}/", {"status": "completed"}, format="json"
+    )
+
+    assert response.status_code == 200
+    run.refresh_from_db()
+    assert run.ended_at is not None
+
+
+@pytest.mark.django_db
+def test_reopening_a_run_clears_ended_at(client, run):
+    Run.objects.filter(pk=run.pk).update(status="completed", ended_at=timezone.now())
+
+    client.patch(f"/api/runs/{run.id}/", {"status": "running"}, format="json")
+
+    run.refresh_from_db()
+    assert run.ended_at is None
+
+
+@pytest.mark.django_db
+def test_patching_a_run_goal_leaves_ended_at_alone(client, run):
+    client.patch(f"/api/runs/{run.id}/", {"goal": "Revised goal"}, format="json")
+
+    run.refresh_from_db()
+    assert run.ended_at is None
+    assert run.status == "running"
