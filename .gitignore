@@ -28,3 +28,6 @@ web-build/
 
 # Local preview bundles
 .preview.tar.gz
+
+# Local secret handoff, never committed
+SECRETS-paste-into-render.txt
