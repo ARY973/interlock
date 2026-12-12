@@ -55,6 +55,14 @@ CSRF_TRUSTED_ORIGINS = [
 # Shared secret for every write. Reads stay open; see governance/permissions.py.
 INTERLOCK_API_KEY = os.environ.get("INTERLOCK_API_KEY", "")
 
+# The console sends the operator key as a custom request header, and
+# django-cors-headers permits only a fixed default set. Without this the
+# browser's preflight rejects every write from a cross-origin deployment —
+# and local development, being same-origin, would never reveal it.
+from corsheaders.defaults import default_headers  # noqa: E402
+
+CORS_ALLOW_HEADERS = (*default_headers, "x-interlock-key")
+
 # Production hardening. All of it is off in development, where there is no TLS
 # to redirect to and a secure-only cookie would simply never be sent.
 SECURE_SSL_REDIRECT = not DEBUG

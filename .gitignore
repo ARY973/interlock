@@ -31,3 +31,6 @@ web-build/
 
 # Local secret handoff, never committed
 SECRETS-paste-into-render.txt
+
+# Expo access token, never committed
+.expo-token

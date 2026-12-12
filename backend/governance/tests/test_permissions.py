@@ -155,3 +155,17 @@ def test_production_without_a_key_refuses_every_write(client, policy):
         f"/api/policies/{policy.id}/", {"enabled": False},
         format="json", HTTP_X_INTERLOCK_KEY="anything",
     ).status_code == 403
+
+
+# --- the browser has to be allowed to SEND the key (found on deploy) ---------
+
+def test_the_operator_key_header_is_cors_allowed():
+    """
+    django-cors-headers only permits a fixed default set of request headers.
+    A custom one is blocked by the browser's preflight unless it is added, so
+    on a cross-origin deployment every write from the console would fail —
+    while local development, same-origin, would look perfectly fine.
+    """
+    from django.conf import settings
+
+    assert "x-interlock-key" in [h.lower() for h in settings.CORS_ALLOW_HEADERS]
