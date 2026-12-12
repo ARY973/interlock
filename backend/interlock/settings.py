@@ -35,12 +35,35 @@ CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 # scheme. Without this Django believes every request is http, and the admin
 # login fails its CSRF origin check against an https Origin header.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+def _csrf_origin(host: str) -> str:
+    """
+    Django's ALLOWED_HOSTS uses a leading dot for "this domain and any
+    subdomain"; CSRF_TRUSTED_ORIGINS wants an explicit scheme and a literal
+    asterisk. '.onrender.com' therefore has to become
+    'https://*.onrender.com', not 'https://.onrender.com', which Django
+    rejects at startup.
+    """
+    return f"https://*{host}" if host.startswith(".") else f"https://{host}"
+
+
 CSRF_TRUSTED_ORIGINS = [
-    f"https://{host}" for host in ALLOWED_HOSTS if host not in ("localhost", "127.0.0.1")
+    _csrf_origin(host)
+    for host in ALLOWED_HOSTS
+    if host not in ("localhost", "127.0.0.1")
 ]
 
 # Shared secret for every write. Reads stay open; see governance/permissions.py.
 INTERLOCK_API_KEY = os.environ.get("INTERLOCK_API_KEY", "")
+
+# Production hardening. All of it is off in development, where there is no TLS
+# to redirect to and a secure-only cookie would simply never be sent.
+SECURE_SSL_REDIRECT = not DEBUG
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+# One year. Deliberately without preload or includeSubDomains: this runs on a
+# shared onrender.com subdomain, and those directives reach further than this
+# deployment has any business reaching.
+SECURE_HSTS_SECONDS = 0 if DEBUG else 31_536_000
 
 INSTALLED_APPS = [
     "django.contrib.admin",
