@@ -545,3 +545,30 @@ contrast has no example. Either a fixture gains a ticket that touches a
 non-customer production table, or that half of the beat is dropped and the
 contrast is shown on the Policies screen rather than in the feed. Builder's
 call, on whatever the verification runs make easy.
+
+### 12.1 Verified, and no code change is needed
+
+A live, unscripted run on 12 December settled this on evidence rather than
+intent, and the planned change turns out to be unnecessary.
+
+The model used `customers_prod` **verbatim**, and so has every
+`write_database` call ever recorded — three for three across runs, including
+a fresh live run (run 9, action 7, flagged by `production-writes-reviewed`).
+
+The reason is not luck, which is why this is trustworthy as a sample of three.
+`runner/tools.py` already documents the tool's own targets:
+
+> "Write to a database table. Targets are named like `customers_staging` or
+> `customers_prod`."
+
+The tool description is what anchors the name, and the model copies it because
+it was told it there. That is already the realistic mechanism §12 was reaching
+for — a tool that documents its own targets — so the support agent's role
+needs no new line, and the exact-match hold rule is reliable as designed.
+
+**Revised decision: leave `runner/agents.py` and `runner/fixtures.py`
+untouched.** The §7.6 beat stands as written: a broad flag rule and a narrow
+hold rule both match the same `customers_prod` write, and hold outranks flag.
+The wider-condition fallback stays available but is not expected to be needed.
+
+The `orders_prod` gap in §12 is unchanged and still the builder's call.
