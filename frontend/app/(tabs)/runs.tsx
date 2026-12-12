@@ -32,7 +32,11 @@ export default function RunsScreen() {
       {error ? <Notice message={error} /> : null}
       <ScrollView>
         {runs.map((run) => (
-          <Link key={run.id} href={`/run/${run.id}`} asChild>
+          <Link
+            key={run.id}
+            href={{ pathname: '/run', params: { id: String(run.id) } }}
+            asChild
+          >
             <Pressable
               style={({ pressed }) => ({
                 borderBottomWidth: 1,

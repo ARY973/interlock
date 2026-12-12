@@ -2,13 +2,20 @@ import { useLocalSearchParams } from 'expo-router';
 import { useCallback } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
-import { VerdictBadge } from '../../components/VerdictBadge';
-import { usePolling } from '../../hooks/usePolling';
-import { fetchRunDetail, useAppDispatch, useAppSelector } from '../../store';
-import { color, space, type, verdictColor } from '../../theme';
+import { VerdictBadge } from '../components/VerdictBadge';
+import { usePolling } from '../hooks/usePolling';
+import { fetchRunDetail, useAppDispatch, useAppSelector } from '../store';
+import { color, space, type, verdictColor } from '../theme';
 
 /**
  * The run chain.
+ *
+ * A query parameter rather than a path segment, deliberately. An expo-router
+ * dynamic route compiles to a chunk whose FILENAME contains square brackets
+ * ("[id]-<hash>.js"), and EAS Hosting will not serve that file — it 404s, the
+ * single-page fallback returns index.html, and the browser tries to parse
+ * HTML as JavaScript. The page renders blank in production while working
+ * perfectly in development.
  *
  * This screen answers the question the dashboard cannot: not just what an
  * agent did, but what it was thinking when it decided to. Sequence numbering
