@@ -1,23 +1,25 @@
 # Render Blueprint for Interlock.
 #
-# Must live at the repository root — Render looks for render.yaml there.
-# The service's own code is in backend/, which is what rootDir points at.
+# Lives at the repository root, which is where Render looks. The service's own
+# code is in backend/, which is what rootDir points at.
 #
-# Both plans are paid on purpose. Render's free web services sleep after 15
-# minutes with a ~1 minute cold start, and a free Postgres is deleted 30 days
+# Deliberately minimal: plan and region are left out so Render applies its own
+# defaults (0.5c-512mb for the web service, 0.1c-256mb for Postgres — the
+# cheapest paid tiers, which is what this wants). Fewer fields mean fewer
+# things a spec change can reject, and the plans are confirmed in the UI before
+# anything is created.
+#
+# Paid rather than free on purpose: free web services sleep after 15 minutes
+# with a cold start of about a minute, and a free Postgres is deleted 30 days
 # after creation. This is meant to still be running in March.
 
 databases:
   - name: interlock-db
-    plan: 0.1c-256mb
-    region: oregon
 
 services:
   - type: web
     name: interlock-api
     runtime: python
-    plan: 0.5c-512mb
-    region: oregon
     rootDir: backend
     buildCommand: ./build.sh
     startCommand: gunicorn interlock.wsgi:application
@@ -31,16 +33,14 @@ services:
         value: "False"
       - key: PYTHON_VERSION
         value: "3.12.7"
-      # Render asks for each of these once, when the Blueprint first runs.
+      # Render prompts for each of these when the Blueprint first runs.
       - key: SECRET_KEY
         sync: false
       # Shared secret for every write. Reads stay open. The runner and the
-      # console both need this exact value.
+      # console both need this same value.
       - key: INTERLOCK_API_KEY
         sync: false
-      # Set to the service's own hostname once Render has assigned it.
       - key: ALLOWED_HOSTS
         sync: false
-      # Set to the EAS origin once the console is deployed.
       - key: CORS_ALLOWED_ORIGINS
         sync: false
