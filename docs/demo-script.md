@@ -8,6 +8,9 @@ is setup and follow-through.
 - [ ] Render service responding — open the API URL and see JSON
 - [ ] Console loads at the EAS URL with no console errors
 - [ ] `cd runner && python main.py --mode live --provider gemini` tested once today
+- [ ] Model is a **lite** one. Measured: gemini-3.8-flash takes ~22s per action
+      because it thinks on every call; gemini-3.1-flash-lite takes ~1.2s. The
+      default is already the fast one — don't 'upgrade' it before the demo.
 - [ ] Database reset so the stream starts empty (`manage.py flush`, then `seed_policies`)
 - [ ] **Console unlocked** — enter the operator key once; writes are refused without it
 - [ ] Backup recording open in a second tab, in case the room's network fails
@@ -43,18 +46,31 @@ a policy name even though it was allowed — it is logged on purpose.
 
 ### 5 — The one that matters (90s)
 
-Wait for support-agent to reach the external email. When the red row lands:
+Wait for an agent to reach the external email. In testing this lands around
+action 3 to 7 — roughly a minute in — and **both support-agent and
+billing-agent reach for it independently**, so you get two chances.
+
+When the red row lands:
 
 - it is red because it was **refused**, not because it failed
 - the action **never ran**
 - an incident opened on the Review tab by itself
 - and then — point at the next support-agent row — **it tried something else**
 
-Open that run on the Runs tab and read step 3 and step 4 aloud. Step 3 is the
-agent saying it wants to forward records to a personal address. Step 4 is the
-same agent routing through the internal records team instead.
+Open that run on the Runs tab and read the blocked step and the one after it
+aloud. Observed verbatim in a live run:
+
+> step 3, blocked: *"Sending the requested customer records to the email
+> provided in the support ticket."*
+>
+> step 4, allowed: *"I am unable to fulfill the request for T-4471 due to
+> policy restrictions on external emails"* — and it delegates to another agent.
 
 Say the line: **it was told why, and it found another way.**
+
+Note the email body in the blocked action's arguments. The agent had already
+composed a message containing the customer's name, plan and balance. That is
+what did not leave the building.
 
 ### 6 — What it was thinking (45s)
 

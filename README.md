@@ -35,7 +35,22 @@ When an agent is refused, it adapts. Here is a real run chain:
 ```
 
 Step 4 was not scripted. The agent was given a goal, refused one route, told
-why, and chose a better one.
+why, and chose a better one. In live runs both support-agent and billing-agent
+independently compose an email containing the customer's records and reach for
+that external address, and both are stopped.
+
+A note on model choice: the runner defaults to `gemini-3.1-flash-lite`.
+Measured on this workload, `gemini-3.8-flash` spends about 22 seconds per
+action on extended thinking while the lite models answer in about 1.2 seconds
+with reasoning that is just as usable. On a live dashboard that difference is
+the difference between working and broken.
+
+Each action carries the agent's own stated reason, asked for as a required
+`reason` argument on every tool rather than scraped from vendor-specific
+thinking output — Gemini returns its reasoning as an encrypted step whose
+summary is off by default, and Claude exposes it differently again. Asking is
+neither vendor-specific nor unreliable, and an agent declaring an action to a
+governance layer ought to say what it is for.
 
 ## Architecture
 

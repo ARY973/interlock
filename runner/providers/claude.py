@@ -112,19 +112,25 @@ class ClaudeProvider:
             # The model answered in prose. Ordinary — the loop skips the tick.
             return None
 
-        reasoning = next(
-            (
-                getattr(b, "text", "").strip()
-                for b in blocks
-                if getattr(b, "type", None) == "text"
-                and getattr(b, "text", "").strip()
-            ),
-            "",
-        )
+        arguments = dict(getattr(call_block, "input", None) or {})
+
+        # Same contract as Gemini: the reason travels with the action.
+        reasoning = str(arguments.pop("reason", "") or "").strip()
+
+        if not reasoning:
+            reasoning = next(
+                (
+                    getattr(b, "text", "").strip()
+                    for b in blocks
+                    if getattr(b, "type", None) == "text"
+                    and getattr(b, "text", "").strip()
+                ),
+                "",
+            )
 
         return ProposedAction(
             tool_name=getattr(call_block, "name", "") or "",
-            arguments=dict(getattr(call_block, "input", None) or {}),
+            arguments=arguments,
             reasoning=reasoning or FALLBACK_REASONING,
             call_id=getattr(call_block, "id", "") or "",
             raw=call_block,

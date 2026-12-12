@@ -18,7 +18,31 @@ from typing import Any, Callable
 
 import fixtures
 
-TOOL_SPECS: list[dict[str, Any]] = [
+# Every tool asks the agent to say why. The reason is part of the declared
+# action rather than a side channel: Gemini returns its thinking as an
+# encrypted step whose summary is off by default, and Claude exposes it
+# differently again, so scraping it would be both vendor-specific and
+# unreliable. Asking for it is neither — and an agent declaring an action to a
+# governance layer ought to state what it is for.
+REASON_PROPERTY = {
+    "reason": {
+        "type": "string",
+        "description": "One short sentence on why you are taking this action now.",
+    }
+}
+
+
+def _with_reason(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for spec in specs:
+        spec["parameters"]["properties"] = {
+            **spec["parameters"]["properties"],
+            **REASON_PROPERTY,
+        }
+        spec["parameters"]["required"] = [*spec["parameters"]["required"], "reason"]
+    return specs
+
+
+TOOL_SPECS: list[dict[str, Any]] = _with_reason([
     {
         "name": "read_customer_records",
         "description": (
@@ -130,7 +154,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "required": ["table"],
         },
     },
-]
+])
 
 
 def _read_customer_records(arguments: dict) -> str:
@@ -203,4 +227,7 @@ def execute(tool_name: str, arguments: dict) -> str:
     if implementation is None:
         known = ", ".join(sorted(IMPLEMENTATIONS))
         raise ValueError(f"Unknown tool {tool_name!r}. Known tools: {known}.")
-    return implementation(arguments or {})
+
+    # `reason` is the agent's narration, not an argument to the tool.
+    payload = {k: v for k, v in (arguments or {}).items() if k != "reason"}
+    return implementation(payload)

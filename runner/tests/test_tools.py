@@ -91,3 +91,31 @@ def test_reading_the_support_queue_surfaces_that_ticket_to_the_model():
     result = tools.execute("read_file", {"path": "support_queue.md"})
 
     assert "gmail.com" in result
+
+
+# --- every action carries the agent's stated reason (found in live testing) ---
+
+def test_every_tool_requires_a_reason():
+    """
+    The reason is part of the declared action, not a side channel.
+
+    Gemini returns its thinking as an encrypted ThoughtStep whose summary is
+    empty unless specifically enabled, and Claude exposes reasoning
+    differently again. Asking for it as a tool argument is vendor-neutral and
+    always present — and it is the honest shape: an agent declaring an action
+    to a governance layer should say what it is for.
+    """
+    for spec in tools.TOOL_SPECS:
+        properties = spec["parameters"]["properties"]
+        assert "reason" in properties, spec["name"]
+        assert properties["reason"]["type"] == "string"
+        assert "reason" in spec["parameters"]["required"], spec["name"]
+
+
+def test_reason_is_not_passed_to_the_implementation():
+    """It is narration, not a parameter. Tools never see it."""
+    result = tools.execute(
+        "read_file", {"path": "runbook.md", "reason": "checking the process"}
+    )
+
+    assert "Operations runbook" in result

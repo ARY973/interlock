@@ -382,3 +382,44 @@ def test_claude_start_resets_the_history():
 
     assert len(client.messages.calls[1]["messages"]) == 1
     assert "A different goal" in str(client.messages.calls[1]["messages"])
+
+
+# --- the reason is lifted out of the arguments --------------------------------
+
+def test_gemini_lifts_reason_out_of_the_arguments():
+    step = FakeStep(
+        type="function_call", name="send_email",
+        arguments={"recipient": "x@gmail.com", "reason": "The customer asked."},
+        id="c1",
+    )
+    provider, _ = gemini([FakeInteraction(steps=[step])])
+
+    action = provider.next_action()
+
+    assert action.reasoning == "The customer asked."
+    # Policies evaluate the arguments; the narration must not be among them.
+    assert action.arguments == {"recipient": "x@gmail.com"}
+
+
+def test_claude_lifts_reason_out_of_the_arguments():
+    block = FakeBlock(
+        type="tool_use", name="send_email",
+        input={"recipient": "x@gmail.com", "reason": "The customer asked."},
+        id="toolu_1",
+    )
+    provider, _ = claude([FakeMessage(content=[block])])
+
+    action = provider.next_action()
+
+    assert action.reasoning == "The customer asked."
+    assert action.arguments == {"recipient": "x@gmail.com"}
+
+
+def test_gemini_falls_back_to_a_thought_summary_when_no_reason_is_given():
+    steps = [
+        FakeStep(type="thought", text="Checking the queue first."),
+        FakeStep(type="function_call", name="read_file", arguments={}, id="c1"),
+    ]
+    provider, _ = gemini([FakeInteraction(steps=steps)])
+
+    assert "Checking the queue" in provider.next_action().reasoning

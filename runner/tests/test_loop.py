@@ -491,3 +491,18 @@ def test_a_403_is_treated_as_blocked_even_if_the_body_disagrees():
     real.session = S()
 
     assert real.check(1, 1, "send_email", {}, "r").verdict == "blocked"
+
+
+def test_an_agent_delegating_to_itself_records_no_message():
+    """
+    Models occasionally hand work to themselves. "ops-agent handed work to
+    ops-agent" reads as a bug in the stream, and it is not a handoff.
+    """
+    client = FakeClient()
+    w, _ = worker(
+        client,
+        [propose("delegate_to_agent", agent_name=SPEC.name, message="note to self")],
+    )
+
+    assert w.tick() == Outcome.EXECUTED
+    assert client.messages == []

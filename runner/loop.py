@@ -240,7 +240,9 @@ class AgentWorker:
         if proposed.tool_name == "delegate_to_agent":
             target = proposed.arguments.get("agent_name")
             message = proposed.arguments.get("message", "")
-            if target:
+            # A model sometimes hands work to itself. That is a note, not a
+            # handoff, and rendering it as one looks like a bug.
+            if target and target != self.spec.name:
                 try:
                     self.client.send_message(
                         self.agent_id, target, self.run_id, message

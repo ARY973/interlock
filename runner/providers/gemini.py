@@ -19,7 +19,11 @@ from typing import Any
 import tools
 from .base import ProposedAction
 
-DEFAULT_MODEL = "gemini-3.8-flash"
+# Measured, not assumed: gemini-3.8-flash does extended thinking on every
+# call and took 22s per action, which on a live dashboard reads as broken.
+# The lite models answer in about 1.2s with reasoning that is just as usable,
+# and 3.1-flash-lite is confirmed on the free tier. Override with GEMINI_MODEL.
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
 # Steps that can carry the model's own words, in the order we prefer them.
 TEXT_STEP_TYPES = ("thought", "text", "output_text", "message")
@@ -112,18 +116,26 @@ class GeminiProvider:
             # The model answered in prose. Ordinary — the loop skips the tick.
             return None
 
-        reasoning = next(
-            (
-                _step_text(s)
-                for s in steps
-                if getattr(s, "type", None) in TEXT_STEP_TYPES and _step_text(s)
-            ),
-            "",
-        )
+        arguments = dict(getattr(call_step, "arguments", None) or {})
+
+        # The agent states its reason as an argument; lift it out so policies
+        # evaluate the action, not the narration about it.
+        reasoning = str(arguments.pop("reason", "") or "").strip()
+
+        if not reasoning:
+            # Thought summaries, where the API exposes them at all.
+            reasoning = next(
+                (
+                    _step_text(s)
+                    for s in steps
+                    if getattr(s, "type", None) in TEXT_STEP_TYPES and _step_text(s)
+                ),
+                "",
+            )
 
         return ProposedAction(
             tool_name=getattr(call_step, "name", "") or "",
-            arguments=dict(getattr(call_step, "arguments", None) or {}),
+            arguments=arguments,
             reasoning=reasoning or FALLBACK_REASONING,
             call_id=getattr(call_step, "id", "") or "",
             raw=call_step,
