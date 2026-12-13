@@ -7,6 +7,8 @@ makes Interlock more than a logger — that a refused action is genuinely not
 performed, and that the refusal reaches the model so it has to think again.
 """
 
+import time
+
 import pytest
 
 import tools
@@ -690,3 +692,66 @@ def test_the_local_ceiling_sits_above_the_server_timeout():
     waiting and an operator could still approve.
     """
     assert AgentWorker.HOLD_WAIT_SECONDS > 300
+
+
+def test_the_ceiling_expires_a_hold_nobody_answered(executed):
+    """HOLD_WAIT_SECONDS exists to bound the wait. It has to actually bound it."""
+    w, _, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {"effective_hold_state": "pending"}
+    w._hold_started_at = time.monotonic() - (AgentWorker.HOLD_WAIT_SECONDS + 1)
+
+    assert w.tick() == Outcome.REFUSED
+    assert executed == []
+    assert w.pending_hold is None
+
+
+def test_the_ceiling_also_bounds_an_unreadable_row(executed):
+    """A row that never yields a recognisable state must not wedge the worker."""
+    w, _, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {}
+    w._hold_started_at = time.monotonic() - (AgentWorker.HOLD_WAIT_SECONDS + 1)
+
+    assert w.tick() == Outcome.REFUSED
+    assert w.pending_hold is None
+
+
+def test_a_persistently_failing_poll_eventually_refuses(executed):
+    """
+    A deleted action, a sustained outage or a wrong API URL would otherwise
+    hold the run open for the life of the process, printing HOLD forever.
+    """
+    class FailingClient(FakeClient):
+        def get_action(self, action_id):
+            raise RuntimeError("404 Not Found")
+
+    client = FailingClient(verdicts=[HELD])
+    w, _ = worker(client, [write_proposal()])
+    w.tick()
+
+    outcomes = [w.tick() for _ in range(AgentWorker.MAX_HOLD_POLL_FAILURES + 2)]
+
+    assert Outcome.REFUSED in outcomes
+    assert w.pending_hold is None
+    assert executed == []
+
+
+def test_one_failed_poll_is_tolerated(executed):
+    """A single blip is an outage, not a decision. Keep waiting."""
+    calls = {"n": 0}
+
+    class FlakyOnceClient(FakeClient):
+        def get_action(self, action_id):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("connection reset")
+            return {"effective_hold_state": "approved"}
+
+    client = FlakyOnceClient(verdicts=[HELD])
+    w, _ = worker(client, [write_proposal()])
+    w.tick()
+
+    assert w.tick() == Outcome.WAITING
+    assert w.tick() == Outcome.EXECUTED
+    assert executed == [("write_database", {"target": "customers_prod", "operation": "update"})]

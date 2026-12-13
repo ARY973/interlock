@@ -100,10 +100,22 @@ export async function apiSend<T>(
   }
   if (!response.ok) {
     // The server explains itself; pass that through rather than a status code.
+    // DRF puts a written sentence in `detail`, so show that sentence rather
+    // than the JSON it arrived in — a 409 on a hold someone else already
+    // decided is something an operator reads, not debug output.
     let detail = '';
     try {
-      const payload = await response.json();
-      detail = typeof payload === 'object' ? JSON.stringify(payload) : String(payload);
+      const payload: unknown = await response.json();
+      const written =
+        payload && typeof payload === 'object'
+          ? (payload as { detail?: unknown }).detail
+          : undefined;
+      detail =
+        typeof written === 'string' && written
+          ? written
+          : typeof payload === 'object'
+            ? JSON.stringify(payload)
+            : String(payload);
     } catch {
       detail = await response.text().catch(() => '');
     }

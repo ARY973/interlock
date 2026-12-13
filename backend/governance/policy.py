@@ -170,6 +170,14 @@ def _describe(policy: Any, tool_name: str, verdict: str) -> str:
         lead = f"Policy '{policy.name}' logged this use of {tool_name}"
     elif verdict == Verdict.FLAGGED:
         lead = f"Policy '{policy.name}' flagged this use of {tool_name} for human review"
+    elif verdict == Verdict.HELD:
+        # Not a refusal. This sentence is the API's own account of the
+        # decision and reaches the model verbatim, so it must not say the
+        # opposite of what happened.
+        lead = (
+            f"Policy '{policy.name}' held this use of {tool_name} "
+            f"for a person to decide"
+        )
     else:
         lead = f"Policy '{policy.name}' blocked this use of {tool_name}"
 

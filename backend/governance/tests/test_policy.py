@@ -485,3 +485,31 @@ def test_hold_sits_between_flag_and_block():
         < SEVERITY_RANK[Severity.HALT]
     )
     assert SEVERITY_TO_VERDICT[Severity.HOLD] == Verdict.HELD
+
+
+def test_a_held_action_is_not_described_as_blocked():
+    """
+    The reason is the API's own account of what happened, and it reaches the
+    model verbatim on the fail-closed path. A hold is not a refusal, so saying
+    "blocked" here states the opposite of the feature.
+    """
+    hold = FakePolicy(
+        id=1, name="customer-table-writes-held", tool_pattern="write_database",
+        condition_field="target", condition_op=ConditionOp.EQUALS,
+        condition_value="customers_prod", severity=Severity.HOLD,
+    )
+
+    decision = evaluate("write_database", {"target": "customers_prod"}, [hold])
+
+    assert "blocked" not in decision.reason
+    assert "held" in decision.reason
+    assert "customer-table-writes-held" in decision.reason
+
+
+def test_a_blocked_action_is_still_described_as_blocked():
+    block = FakePolicy(id=1, name="never-delete-records", tool_pattern="delete_records",
+                       severity=Severity.BLOCK)
+
+    decision = evaluate("delete_records", {"table": "session_logs"}, [block])
+
+    assert "blocked" in decision.reason

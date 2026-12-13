@@ -67,6 +67,11 @@ class AgentWorker:
     # a window where the runner has given up and an operator can still approve.
     HOLD_WAIT_SECONDS = 360
 
+    # Consecutive failed reads of a held action before the worker gives up on
+    # it. A deleted action, a sustained outage or a wrong API URL would
+    # otherwise hold the run open for the life of the process.
+    MAX_HOLD_POLL_FAILURES = 5
+
     def __init__(
         self,
         spec: AgentSpec,
@@ -90,6 +95,7 @@ class AgentWorker:
         # (action_id, proposed, verdict) while an action is waiting on a human.
         self.pending_hold: tuple | None = None
         self._hold_started_at: float | None = None
+        self._hold_poll_failures = 0
 
     # --- run lifecycle --------------------------------------------------------
 
@@ -141,6 +147,7 @@ class AgentWorker:
         # anything — there is no longer a worker waiting to act on it.
         self.pending_hold = None
         self._hold_started_at = None
+        self._hold_poll_failures = 0
         if status != "halted":
             self.client.set_status(self.agent_id, "idle")
 
@@ -232,22 +239,43 @@ class AgentWorker:
         """
         action_id, proposed, verdict = self.pending_hold
 
-        row = self.client.get_action(action_id)
+        row: dict = {}
+        try:
+            row = self.client.get_action(action_id)
+        except Exception as exc:
+            # Caught here rather than in tick(): letting it escape would return
+            # ERROR with the hold still pending, and the worker would retry
+            # forever without the ceiling below ever applying.
+            self.last_error = f"hold poll failed: {exc}"
+            self._hold_poll_failures += 1
+        else:
+            self._hold_poll_failures = 0
+
         state = row.get("effective_hold_state") or row.get("hold_state") or ""
 
-        # A blank or unreadable row is a server hiccup, not a decision.
+        # A blank or unreadable row is a server hiccup, not a decision — so it
+        # reads as "still waiting" and the ceiling decides how long that lasts.
         if state not in ("pending", "approved", "denied", "expired"):
-            return Outcome.WAITING
+            state = "pending"
 
-        if state == "pending" and self._hold_started_at is not None:
-            if time.monotonic() - self._hold_started_at >= self.HOLD_WAIT_SECONDS:
-                state = "expired"
+        # The ceiling bounds every way a poll can fail to produce a decision,
+        # not only a well-formed pending row: a row that never parses and a
+        # read that keeps failing both end here.
+        waited_too_long = (
+            self._hold_started_at is not None
+            and time.monotonic() - self._hold_started_at >= self.HOLD_WAIT_SECONDS
+        )
+        unreachable = self._hold_poll_failures >= self.MAX_HOLD_POLL_FAILURES
+
+        if state == "pending" and (waited_too_long or unreachable):
+            state = "expired"
 
         if state == "pending":
             return Outcome.WAITING
 
         self.pending_hold = None
         self._hold_started_at = None
+        self._hold_poll_failures = 0
 
         if state == "approved":
             return self._execute(proposed, verdict)
