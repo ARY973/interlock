@@ -6,6 +6,9 @@ it earns that because it is a decision, not a record: it is the only place in
 the system where something is permitted or refused.
 """
 
+from datetime import timedelta
+
+from django.conf import settings
 from django.db.models import Count
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
@@ -20,6 +23,7 @@ from .models import (
     Agent,
     AgentMessage,
     AgentStatus,
+    HoldState,
     Incident,
     IncidentStatus,
     Policy,
@@ -50,6 +54,11 @@ DEFAULT_ACTION_LIMIT = 100
 VERDICT_STATUS = {
     Verdict.ALLOWED: status.HTTP_200_OK,
     Verdict.FLAGGED: status.HTTP_202_ACCEPTED,
+    # Held is also 202, and the pairing is deliberate: a 2xx means the action
+    # was recorded and the caller must read `verdict` from the body, while a
+    # 403 means refused outright. 202 is literally "accepted for processing,
+    # not completed", which is what a hold is.
+    Verdict.HELD: status.HTTP_202_ACCEPTED,
     Verdict.BLOCKED: status.HTTP_403_FORBIDDEN,
 }
 
@@ -183,6 +192,8 @@ class ActionViewSet(
             data["tool_name"], data["arguments"], Policy.objects.filter(enabled=True)
         )
         halting = decision.severity == Severity.HALT
+        # One severity decides, so these are mutually exclusive by construction.
+        holding = decision.severity == Severity.HOLD
 
         with transaction.atomic():
             created = Action.objects.create(
@@ -193,6 +204,13 @@ class ActionViewSet(
                 verdict=decision.verdict,
                 policy_id=decision.policy_id,
                 reasoning=data["reasoning"],
+                hold_state=HoldState.PENDING if holding else "",
+                hold_expires_at=(
+                    timezone.now()
+                    + timedelta(seconds=settings.INTERLOCK_HOLD_TIMEOUT_SECONDS)
+                    if holding
+                    else None
+                ),
             )
 
             # A human only needs telling when something was flagged or refused.
@@ -212,6 +230,8 @@ class ActionViewSet(
                 "policy": decision.policy_name,
                 "reason": decision.reason,
                 "halted": halting,
+                # The runner needs to know how long it is waiting for.
+                "hold_expires_at": created.hold_expires_at,
             },
             status=VERDICT_STATUS[decision.verdict],
         )
