@@ -26,38 +26,34 @@ python3 --version
 Do not plan to run the agent from anywhere other than this laptop. A session
 that depends on a network link to another machine is not a plan.
 
-**Then, in order:**
+**Then, one command:**
 
-1. **Clear the stream** so the first screen is empty:
-   ```
-   bash ~/projects/interlock/scripts/reset-demo.sh
-   ```
-   It removes the agents, which takes their runs and actions with them, and
-   leaves the five policies alone. It prints what it kept — check that the
-   five are listed and all say `on`.
+```
+cd ~/projects/interlock && bash scripts/demo-setup.sh
+```
 
-2. **Open the console** at `https://interlock.expo.app` and **unlock it**:
-   paste the operator key into the box under the title, before anyone is
-   watching. Confirm the line turns green and says you can make changes.
+It checks which mode this machine can run, wakes the API and refuses to
+continue if it does not answer, clears the stream, and opens the console.
+Read what it prints — particularly that five policies came back and all say
+`on`.
 
-3. **Check Approve is alive.** Still at Step 0, with nothing happening, the
-   buttons will not be there — so trust the unlock line instead. If you have
-   five spare minutes, open a private window, enter the key there and confirm
-   the buttons are not greyed out. This is the one path that has no automated
-   test behind it.
+Two things it deliberately does not do. It does not unlock the console: the
+operator key lives in the browser's own storage, so unlock it once and it
+stays unlocked — automating it would mean putting the key where a script can
+read it. And it does not start the agents, because that is a beat of the
+demo, not setup.
 
-4. **Open the deck** at the cover slide.
+**Then, in front of the room, the only command you type:**
 
-5. **Set up the terminal**: font size up, in `~/projects/interlock/runner`,
-   virtual environment active, and the run command **typed but not entered**:
-   ```
-   python main.py --mode scripted --agents billing-agent,support-agent --tick-seconds 4
-   ```
-   (or `--mode live --provider gemini` if you are on 3.10+). Typing a command
-   in front of a room is forty wasted seconds and a chance to typo.
+```
+bash scripts/demo-run.sh
+```
 
-6. **Open the backup recording** in another tab, so switching to it is one
-   click and not a search.
+Have it typed and waiting before you begin. It picks live or scripted by
+what the machine can actually do rather than what you hoped at 3pm, says
+which it chose, and starts support-agent and billing-agent four seconds
+apart — two agents, so the handoff between them is visible, and not three,
+because three interleaved in one feed is where this stopped being readable.
 
 **Then the order on the day:** deck slides 1 to 8 (about two minutes) → the
 link on the last slide opens the console, empty → switch to the terminal and
@@ -65,10 +61,10 @@ press Enter → switch back and let the screen fill.
 
 **Before you walk in**
 
-- [ ] `reset-demo.sh` run, five policies listed, all `on`
-- [ ] Console open and unlocked — green line under the title
+- [ ] `demo-setup.sh` run, five policies listed, all `on`, API answered
+- [ ] Console unlocked — green line under the title
 - [ ] Deck open at the cover
-- [ ] Terminal ready, command typed, not entered
+- [ ] `bash scripts/demo-run.sh` typed in the terminal, not entered
 - [ ] Backup recording open in another tab
 - [ ] Model is a **lite** one if running live. Measured: gemini-3.8-flash takes
       ~22s per action because it thinks on every call; gemini-3.1-flash-lite
