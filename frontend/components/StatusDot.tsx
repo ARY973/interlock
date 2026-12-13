@@ -13,10 +13,22 @@ import type { AgentStatus } from '../store/types';
  * anything actually happening right now" is the first question a person asks
  * of this screen.
  */
-export function StatusDot({ status, size = 8 }: { status: AgentStatus; size?: number }) {
+export function StatusDot({
+  status,
+  size = 8,
+  tone,
+  still,
+}: {
+  status: AgentStatus;
+  size?: number;
+  /** Overrides the lamp colour for a state the agent's status cannot express. */
+  tone?: string;
+  /** Hold the lamp steady even when the agent reads as working. */
+  still?: boolean;
+}) {
   const pulse = useRef(new Animated.Value(1)).current;
   const reducedMotion = useReducedMotion();
-  const animate = status === 'working' && !reducedMotion;
+  const animate = status === 'working' && !reducedMotion && !still;
 
   useEffect(() => {
     if (!animate) {
@@ -39,7 +51,7 @@ export function StatusDot({ status, size = 8 }: { status: AgentStatus; size?: nu
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: statusColor[status],
+        backgroundColor: tone ?? statusColor[status],
         opacity: animate ? pulse : 1,
       }}
     />

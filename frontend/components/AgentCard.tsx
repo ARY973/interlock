@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { StatusDot } from './StatusDot';
+import { actionPhrase } from './actionPhrase';
 import { color, radius, space, type } from '../theme';
-import type { Agent } from '../store/types';
+import type { Action, Agent } from '../store/types';
 
 /**
  * One cell of the agent band.
@@ -30,10 +31,15 @@ export function AgentCard({
   agent,
   onToggleHalt,
   actionCount,
+  waiting,
+  lastAction,
 }: {
   agent: Agent;
   onToggleHalt?: (agent: Agent) => void;
   actionCount?: number;
+  /** This agent has an action waiting on a human. It is stopped, not working. */
+  waiting?: boolean;
+  lastAction?: Action;
 }) {
   const halted = agent.status === 'halted';
   // A dashboard that says "working" about a process that died is worse than
@@ -55,7 +61,17 @@ export function AgentCard({
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <StatusDot status={stale ? 'idle' : agent.status} />
+        {/*
+          A waiting agent is stopped, not working, so its lamp is the hold
+          colour and it does not breathe. Showing a green pulsing lamp while
+          the card above it says the agent is waiting on you is the screen
+          contradicting itself.
+        */}
+        <StatusDot
+          status={stale ? 'idle' : agent.status}
+          tone={waiting && !halted ? color.hold : undefined}
+          still={waiting}
+        />
         <Text style={{ ...type.heading, color: color.text, marginLeft: space.sm }}>
           {agent.name}
         </Text>
@@ -64,17 +80,33 @@ export function AgentCard({
       <Text
         style={{
           ...type.small,
-          color: halted ? color.stop : stale ? color.caution : color.muted,
+          color: halted
+            ? color.stop
+            : waiting
+              ? color.hold
+              : stale
+                ? color.caution
+                : color.muted,
           marginTop: space.xs,
         }}
         numberOfLines={2}
       >
         {halted
           ? 'Halted — taking no further actions'
-          : stale
-            ? 'No heartbeat — the runner has stopped'
-            : agent.current_goal ?? 'Waiting for work'}
+          : waiting
+            ? 'Stopped — waiting for you to decide'
+            : stale
+              ? 'No heartbeat — the runner has stopped'
+              : agent.current_goal ?? 'Waiting for work'}
       </Text>
+
+      {/* What it just did, in words. The feed has the machine detail. */}
+      {lastAction && !halted ? (
+        <Text style={{ ...type.small, color: color.faint, marginTop: 3 }} numberOfLines={1}>
+          {waiting ? 'It wants to be ' : 'Last: '}
+          {actionPhrase(lastAction)}
+        </Text>
+      ) : null}
 
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: space.sm }}>
         {typeof actionCount === 'number' ? (

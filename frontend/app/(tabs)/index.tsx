@@ -100,6 +100,19 @@ export default function LiveScreen() {
     return items.sort((a, b) => b.at.localeCompare(a.at));
   }, [actions, messages]);
 
+  // Which agents are stopped waiting on a person, and what each one last did.
+  // Both are derived from data already on screen, so neither costs a request.
+  const waitingAgentIds = useMemo(
+    () => new Set(holds.map((h) => h.agent_id)),
+    [holds]
+  );
+
+  const lastActionByAgent = useMemo(() => {
+    const latest: Record<number, Action> = {};
+    for (const a of actions) if (!latest[a.agent_id]) latest[a.agent_id] = a;
+    return latest;
+  }, [actions]);
+
   const countsByAgent = useMemo(() => {
     const counts: Record<number, number> = {};
     for (const a of actions) counts[a.agent_id] = (counts[a.agent_id] ?? 0) + 1;
@@ -201,6 +214,8 @@ export default function LiveScreen() {
             key={agent.id}
             agent={agent}
             actionCount={countsByAgent[agent.id]}
+            waiting={waitingAgentIds.has(agent.id)}
+            lastAction={lastActionByAgent[agent.id]}
             onToggleHalt={canWrite ? toggleHalt : undefined}
           />
         ))}
