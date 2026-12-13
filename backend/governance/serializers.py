@@ -41,6 +41,9 @@ class ActionSerializer(serializers.ModelSerializer):
     agent_name = serializers.CharField(source="run.agent.name", read_only=True)
     agent_id = serializers.IntegerField(source="run.agent.id", read_only=True)
     policy_name = serializers.CharField(source="policy.name", read_only=True, default=None)
+    # The stored column says what a human decided; this says what the hold is
+    # right now, deadline included. The runner polls the second one.
+    effective_hold_state = serializers.ReadOnlyField()
 
     class Meta:
         model = Action
@@ -48,12 +51,16 @@ class ActionSerializer(serializers.ModelSerializer):
             "id", "run", "agent_id", "agent_name", "sequence", "tool_name",
             "arguments", "verdict", "policy", "policy_name", "reasoning",
             "result", "latency_ms", "executed_at", "created_at",
+            "hold_state", "effective_hold_state", "hold_expires_at",
+            "decided_at", "decision_note",
         ]
         # Everything about the decision is the server's to write. The runner may
-        # only report back what happened when it executed.
+        # only report back what happened when it executed — reporting a result
+        # must never be a way for an agent to approve itself.
         read_only_fields = [
             "id", "run", "sequence", "tool_name", "arguments", "verdict",
             "policy", "reasoning", "created_at", "executed_at",
+            "hold_state", "hold_expires_at", "decided_at", "decision_note",
         ]
 
 
@@ -148,3 +155,16 @@ class ActionCheckSerializer(serializers.Serializer):
             )
 
         return attrs
+
+
+class HoldDecisionSerializer(serializers.Serializer):
+    """
+    A human's answer to a held action.
+
+    Two choices and an optional note. There is no third option: letting an
+    operator "defer" would just be a hold with extra steps, and the deadline
+    already covers the case where nobody answers.
+    """
+
+    decision = serializers.ChoiceField(choices=["approve", "deny"])
+    note = serializers.CharField(required=False, allow_blank=True, default="")

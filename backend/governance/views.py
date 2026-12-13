@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db.models import Count
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action as drf_action
@@ -38,6 +39,7 @@ from .serializers import (
     ActionSerializer,
     AgentMessageSerializer,
     AgentSerializer,
+    HoldDecisionSerializer,
     IncidentSerializer,
     PolicySerializer,
     RunDetailSerializer,
@@ -159,6 +161,78 @@ class ActionViewSet(
     def perform_update(self, serializer):
         """The runner reports back after executing; stamp when that happened."""
         serializer.save(executed_at=timezone.now())
+
+    @drf_action(detail=True, methods=["post"])
+    def decide(self, request, pk=None):
+        """
+        A human approves or denies a held action. This is the human in the loop.
+
+        It answers 409 rather than 200 for an action that is not a pending hold,
+        including one whose deadline has passed: the agent has already been told
+        no by then, so honouring a late approval would record a decision that
+        never reached anything.
+        """
+        payload = HoldDecisionSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        decision = payload.validated_data["decision"]
+        note = payload.validated_data["note"]
+        decided_by = request.user if request.user.is_authenticated else None
+
+        with transaction.atomic():
+            # Locked so two operators clicking Approve and Deny at the same
+            # moment serialise instead of both believing they won.
+            try:
+                action = Action.objects.select_for_update().get(pk=pk)
+            except Action.DoesNotExist:
+                raise Http404
+
+            if action.verdict != Verdict.HELD:
+                return Response(
+                    {"detail": (
+                        f"Action {action.id} was {action.verdict}, not held. "
+                        f"There is nothing to decide."
+                    )},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            current = action.effective_hold_state
+            if current != HoldState.PENDING:
+                explanation = (
+                    "the agent stopped waiting and was told no"
+                    if current == HoldState.EXPIRED
+                    else f"it was already {current}"
+                )
+                return Response(
+                    {"detail": (
+                        f"Action {action.id} is no longer waiting for a decision — "
+                        f"{explanation}."
+                    )},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            action.hold_state = (
+                HoldState.APPROVED if decision == "approve" else HoldState.DENIED
+            )
+            action.decided_at = timezone.now()
+            action.decision_note = note
+            action.decided_by = decided_by
+            action.save(
+                update_fields=[
+                    "hold_state", "decided_at", "decision_note", "decided_by",
+                ]
+            )
+
+            # The hold has been answered, so its queue entry is closed with it.
+            Incident.objects.filter(action=action).exclude(
+                status=IncidentStatus.RESOLVED
+            ).update(
+                status=IncidentStatus.RESOLVED,
+                note=note,
+                resolved_at=timezone.now(),
+                resolved_by=decided_by,
+            )
+
+        return Response(ActionSerializer(action).data, status=status.HTTP_200_OK)
 
     @drf_action(detail=False, methods=["post"])
     def check(self, request):

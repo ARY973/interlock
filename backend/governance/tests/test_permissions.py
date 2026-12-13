@@ -7,11 +7,14 @@ governance off. Reading stays open — a governance console that observers can
 watch is the point — but every write needs the operator key.
 """
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from django.test import override_settings
 from rest_framework.test import APIClient
 
-from governance.models import Agent, Policy, Severity
+from governance.models import Action, Agent, HoldState, Policy, Run, Severity, Verdict
 
 KEY = "test-operator-key"
 AUTH = {"HTTP_X_INTERLOCK_KEY": KEY}
@@ -169,3 +172,42 @@ def test_the_operator_key_header_is_cors_allowed():
     from django.conf import settings
 
     assert "x-interlock-key" in [h.lower() for h in settings.CORS_ALLOW_HEADERS]
+
+
+# --- deciding a hold is a write -----------------------------------------------
+
+@pytest.fixture
+def held_action(db, agent):
+    run = Run.objects.create(agent=agent, goal="Clear the queue")
+    return Action.objects.create(
+        run=run, sequence=1, tool_name="write_database",
+        arguments={"target": "customers_prod"}, verdict=Verdict.HELD,
+        hold_state=HoldState.PENDING,
+        hold_expires_at=timezone.now() + timedelta(seconds=300),
+        reasoning="Updating the address",
+    )
+
+
+@override_settings(INTERLOCK_API_KEY=KEY)
+@pytest.mark.django_db
+def test_anonymous_cannot_approve_a_hold(client, held_action):
+    response = client.post(
+        f"/api/actions/{held_action.id}/decide/", {"decision": "approve"}, format="json"
+    )
+
+    assert response.status_code == 403
+    held_action.refresh_from_db()
+    assert held_action.hold_state == HoldState.PENDING
+
+
+@override_settings(INTERLOCK_API_KEY=KEY)
+@pytest.mark.django_db
+def test_the_operator_key_can_approve_a_hold(client, held_action):
+    response = client.post(
+        f"/api/actions/{held_action.id}/decide/", {"decision": "approve"},
+        format="json", **AUTH,
+    )
+
+    assert response.status_code == 200
+    held_action.refresh_from_db()
+    assert held_action.hold_state == HoldState.APPROVED
