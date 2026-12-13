@@ -10,6 +10,7 @@ import { StatTile } from '../../components/StatTile';
 import { usePolling } from '../../hooks/usePolling';
 import {
   fetchActions,
+  fetchHolds,
   fetchAgents,
   fetchMessages,
   fetchStats,
@@ -76,12 +77,14 @@ export default function LiveScreen() {
     dispatch(fetchActions('limit=60'));
     dispatch(fetchMessages());
     dispatch(fetchStats());
+    dispatch(fetchHolds('pending_holds=true'));
   });
 
   const agents = useAppSelector((s) => s.agents.data);
   const actions = useAppSelector((s) => s.actions.data);
   const messages = useAppSelector((s) => s.messages.data);
   const stats = useAppSelector((s) => s.stats.data);
+  const holds = useAppSelector((s) => s.holds.data);
   const error = useAppSelector((s) => s.actions.error ?? s.stats.error);
   const loaded = useAppSelector((s) => s.actions.loaded);
 
@@ -140,9 +143,34 @@ export default function LiveScreen() {
           <StatTile value={stats.actions_today} label="actions today" />
           <StatTile value={stats.flagged} label="flagged" tone={color.caution} />
           <StatTile value={stats.blocked} label="stopped" tone={color.stop} />
+          <StatTile value={holds.length} label="awaiting you" tone={color.hold} />
           <StatTile value={stats.open_incidents} label="awaiting review" />
         </View>
       </View>
+
+      {/*
+        The one thing on this screen that is asking something of the person
+        watching it. An agent is stopped mid-task and will stay stopped until
+        someone answers, so this sits directly under the band rather than
+        waiting to be found on the Review tab.
+      */}
+      {holds.length > 0 ? (
+        <View
+          style={{
+            paddingVertical: space.sm,
+            paddingHorizontal: space.lg,
+            backgroundColor: color.holdWash,
+            borderBottomWidth: 1,
+            borderBottomColor: color.hold,
+          }}
+        >
+          <Text style={{ ...type.body, color: color.hold, maxWidth: 820 }}>
+            {holds.length === 1
+              ? `${holds[0].agent_name} is waiting for you to approve ${holds[0].tool_name} — open Review to decide.`
+              : `${holds.length} actions are waiting for you to approve — open Review to decide.`}
+          </Text>
+        </View>
+      ) : null}
 
       <View
         style={{
