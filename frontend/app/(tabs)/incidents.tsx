@@ -1,37 +1,77 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { HoldCard } from '../../components/HoldCard';
 import { Notice } from '../../components/Notice';
+import { OperatorKey } from '../../components/OperatorKey';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { usePolling } from '../../hooks/usePolling';
+import { useOperatorKey } from '../../hooks/useOperatorKey';
 import {
+  decideHold,
+  fetchHolds,
   fetchIncidents,
   resolveIncident,
   useAppDispatch,
   useAppSelector,
 } from '../../store';
 import { color, font, radius, space, type, verdictColor } from '../../theme';
+import type { Verdict } from '../../store/types';
+
+/** How a verdict reads at the top of a queue entry. */
+const verdictVerb: Record<Verdict, string> = {
+  allowed: 'Allowed by',
+  flagged: 'Flagged by',
+  held: 'Held by',
+  blocked: 'Stopped by',
+};
 
 /**
  * The review queue.
  *
- * Only flagged and stopped actions arrive here, which is the point: an
- * operator should have a short list of things that need a decision, not a
- * firehose to sift.
+ * Two kinds of thing arrive here and they are not the same kind. A held
+ * action is a live agent blocked on a person, so it is pinned at the top and
+ * carries buttons that release it. Everything else is a record of something
+ * that already happened, which needs reading rather than deciding.
  */
 export default function IncidentsScreen() {
   const dispatch = useAppDispatch();
-  usePolling(() => dispatch(fetchIncidents()), 2000);
+  const { canWrite } = useOperatorKey();
+  usePolling(() => {
+    dispatch(fetchIncidents());
+    dispatch(fetchHolds('pending_holds=true'));
+  }, 2000);
 
   const incidents = useAppSelector((s) => s.incidents.data);
-  const error = useAppSelector((s) => s.incidents.error);
+  const holds = useAppSelector((s) => s.holds.data);
+  const error = useAppSelector((s) => s.incidents.error ?? s.holds.error);
   const loaded = useAppSelector((s) => s.incidents.loaded);
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<number | null>(null);
 
-  const open = incidents.filter((i) => i.status !== 'resolved');
+  // A live hold is shown once, in the pinned section. Leaving its incident in
+  // the list below would render it twice and let someone mark it reviewed
+  // while the agent is still waiting on an answer.
+  const liveHoldActionIds = new Set(holds.map((h) => h.id));
+  const open = incidents.filter(
+    (i) => i.status !== 'resolved' && !liveHoldActionIds.has(i.action.id)
+  );
   const resolved = incidents.filter((i) => i.status === 'resolved');
+
+  const decide = async (id: number, decision: 'approve' | 'deny', note: string) => {
+    setProblem(null);
+    setDeciding(id);
+    const result = await dispatch(decideHold({ id, decision, note }));
+    setDeciding(null);
+    if (decideHold.rejected.match(result)) {
+      setProblem(result.error.message ?? 'That decision was not recorded.');
+      return;
+    }
+    dispatch(fetchHolds('pending_holds=true'));
+    dispatch(fetchIncidents());
+  };
 
   const resolve = async (id: number) => {
     setProblem(null);
@@ -49,11 +89,28 @@ export default function IncidentsScreen() {
     <View style={{ flex: 1, backgroundColor: color.panel }}>
       <ScreenHeader
         title="Review"
-        note={`${open.length} ${open.length === 1 ? 'action needs' : 'actions need'} a decision`}
+        note={
+          holds.length > 0
+            ? `${holds.length} ${holds.length === 1 ? 'agent is' : 'agents are'} waiting on you`
+            : `${open.length} ${open.length === 1 ? 'action needs' : 'actions need'} a decision`
+        }
       />
+      <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
+        <OperatorKey />
+      </View>
       {problem ? <Notice message={problem} /> : null}
       {error ? <Notice message={error} /> : null}
       <ScrollView>
+        {holds.map((hold) => (
+          <HoldCard
+            key={hold.id}
+            hold={hold}
+            busy={deciding === hold.id}
+            canWrite={canWrite}
+            onDecide={(decision, note) => decide(hold.id, decision, note)}
+          />
+        ))}
+
         {open.map((incident) => (
           <View
             key={incident.id}
@@ -77,9 +134,15 @@ export default function IncidentsScreen() {
 
             <Text style={{ ...type.small, color: verdictColor[incident.action.verdict], marginTop: space.xs }}>
               {incident.action.policy_name
-                ? `${incident.action.verdict === 'blocked' ? 'Stopped' : 'Flagged'} by ${incident.action.policy_name}`
+                ? `${verdictVerb[incident.action.verdict]} ${incident.action.policy_name}`
                 : 'No policy recorded'}
             </Text>
+
+            {incident.action.effective_hold_state === 'expired' ? (
+              <Text style={{ ...type.small, color: color.hold, marginTop: space.xs }}>
+                Nobody answered in time — the agent was told no and moved on.
+              </Text>
+            ) : null}
 
             {incident.action.reasoning ? (
               <Text style={{ ...type.body, color: color.muted, marginTop: space.sm }}>
@@ -130,7 +193,7 @@ export default function IncidentsScreen() {
           </View>
         ))}
 
-        {loaded && open.length === 0 ? (
+        {loaded && open.length === 0 && holds.length === 0 ? (
           <View style={{ padding: space.xl }}>
             <Text style={{ ...type.body, color: color.text }}>Nothing needs a decision.</Text>
             <Text style={{ ...type.label, color: color.muted, marginTop: space.xs }}>
