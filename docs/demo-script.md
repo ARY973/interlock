@@ -1,7 +1,9 @@
 # Demo script — Monday, Dec 14
 
-Nine beats, about seven minutes. Beat 5 is the presentation; everything else
-is setup and follow-through.
+Ten beats, about eight minutes. Beats 5 and 5b are the presentation;
+everything else is setup and follow-through. Beat 5 is the machine deciding.
+Beat 5b is **you** deciding — it is the newer of the two and the one that
+answers the question Andy asked in November.
 
 **Before you walk in**
 
@@ -13,6 +15,8 @@ is setup and follow-through.
       default is already the fast one — don't 'upgrade' it before the demo.
 - [ ] Database reset so the stream starts empty (`manage.py flush`, then `seed_policies`)
 - [ ] **Console unlocked** — enter the operator key once; writes are refused without it
+- [ ] **Approve and Deny clicked once, by hand**, before the room arrives. A hold
+      is the only beat that needs a button to work rather than a screen to update.
 - [ ] Backup recording open in a second tab, in case the room's network fails
 - [ ] Terminal font size up — people at the back read the runner output too
 
@@ -72,6 +76,39 @@ Note the email body in the blocked action's arguments. The agent had already
 composed a message containing the customer's name, plan and balance. That is
 what did not leave the building.
 
+### 5b — The one where you decide (90s)
+
+A minute or so after the refused email, an agent reaches
+`write_database` on `customers_prod`. It does not go through, and it is not
+refused either. A **blue** row appears, the Live screen grows a band saying
+the agent is waiting for you, and the terminal prints `HOLD` instead of `ok`.
+
+Let it sit there for a beat before you say anything. The agent has stopped.
+Nothing is happening. That silence is the demo.
+
+Then say what the room is looking at:
+
+- the agent asked, and the answer was **"a person decides this one"**
+- it is not refused — it is **waiting**, and it will wait for five minutes
+- two rules matched this call: `production-writes-reviewed` would have flagged
+  it and let it run; `customer-table-writes-held` holds it. **The stricter one
+  decided.** That is the engine, not a coincidence — show both on the Policies
+  tab if someone asks
+
+Go to the **Review** tab. The hold is pinned at the top with everything needed
+to answer it: the agent, the table, the exact payload, the agent's own stated
+reason, and the time remaining.
+
+Type a short note — *"checked the credit, go ahead"* — and press **Approve**.
+
+Switch back to Live. Within one tick the row turns green and the result
+arrives. Say the line: **the agent did what you decided, not what it wanted.**
+
+If you have time, let the next one hold and press **Deny** with a reason. The
+agent is told a human denied it, in those words, and moves on to something
+else. Denying is the half that proves the loop is real — an approve-only
+button is just a delay.
+
 ### 6 — What it was thinking (45s)
 
 Stay on the run chain. Every step carries the model's own stated reason. This
@@ -123,6 +160,9 @@ Switch the rule back on at the end.
 | Render is cold or down | Switch to the recorded video. Do not debug on stage. |
 | Room network is dead | Recorded video. Scripted mode does not help: the runner still has to reach the API. |
 | Beat 5 does not fire within ~3 minutes | Move to beat 7, then come back. Or run `--mode scripted`, where the external send is step 3 of a fixed sequence. |
+| Beat 5b does not fire — no blue row | The live model has to name the table `customers_prod`. It did so in every recorded run, because `tools.py` documents that name in the tool description, but it is a model. Fall back to `--mode scripted --agents billing-agent`, where the `customers_prod` write is step 3 and the hold is certain. |
+| Approve or Deny does nothing | You are not unlocked. The key box sits under the Review title. This was a real bug found in review on Sunday and fixed — if it recurs, reload the page once, which is the old workaround. |
+| A hold expired before you pressed Approve | Expected after five minutes; the agent was told no and moved on. Say so plainly — the deadline is a feature, and the queue still shows the hold labelled *expired without an answer*. |
 | The console will not let you halt or change a policy | You are not unlocked. Enter the operator key — the banner under the title has the control, and the key is the `INTERLOCK_API_KEY` value in the Render dashboard. |
 | An agent shows "No heartbeat" | The runner has stopped. Restart it; the dashboard catches up on its own. |
 
@@ -135,6 +175,22 @@ at the wrong altitude.
 
 **"What stops an agent bypassing it?"** Nothing, in this version, and that is
 the main limitation. See beat 9.
+
+**"What if nobody approves it?"** The hold expires after five minutes and the
+agent is told no. It fails closed on purpose: a governance system whose
+default is "proceed if nobody is looking" is not one.
+
+**"Can the agent approve its own hold?"** No. Approving is a write, so it
+needs the operator key the runner does not have — and the action's hold state
+is read-only on the endpoint the runner uses to report results. There is one
+call site for tool execution in the runner and it cannot be reached for a held
+action without a stored approval in the database.
+
+**"So a human has to sit and watch all day?"** For this rule, someone has to
+answer within five minutes or the agent gives up. That is the honest trade of
+a hold, and it is why `hold` is one severity among five rather than the only
+one — you put it on the handful of actions worth a person's attention, not on
+everything.
 
 **"Could the agent lie about what it is doing?"** It could misdescribe its
 reasoning. It cannot misdescribe the call, because the arguments it sends to
