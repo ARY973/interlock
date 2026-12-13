@@ -36,6 +36,7 @@ MARKS = {
     Outcome.HALTED: " halted",
     Outcome.RUN_CLOSED: " run end",
     Outcome.NO_ACTION: "  ..  ",
+    Outcome.WAITING: " HOLD ",
 }
 
 

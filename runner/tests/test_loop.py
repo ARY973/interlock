@@ -30,11 +30,13 @@ class FakeProvider:
         self.proposals = list(proposals)
         self.results = []
         self.started_with = None
+        self.next_action_calls = 0
 
     def start(self, system_prompt, goal):
         self.started_with = goal
 
     def next_action(self):
+        self.next_action_calls += 1
         return self.proposals.pop(0) if self.proposals else None
 
     def give_result(self, call_id, tool_name, result):
@@ -52,6 +54,7 @@ class FakeClient:
         self.messages = []
         self.heartbeats = 0
         self.statuses_set = []
+        self.action_rows = {}
         self._next_run_id = 100
 
     def get_agent_status(self, agent_id):
@@ -78,6 +81,9 @@ class FakeClient:
         return CheckResult(
             action_id=1, verdict="allowed", reason="No policy matched.", halted=False
         )
+
+    def get_action(self, action_id):
+        return self.action_rows.get(action_id, {})
 
     def report_result(self, action_id, result, latency_ms):
         self.executed_reports.append((action_id, result))
@@ -506,3 +512,181 @@ def test_an_agent_delegating_to_itself_records_no_message():
 
     assert w.tick() == Outcome.EXECUTED
     assert client.messages == []
+
+
+# --- hold for approval --------------------------------------------------------
+
+HELD = CheckResult(
+    action_id=7,
+    verdict="held",
+    reason="Policy 'customer-table-writes-held' needs a person to decide.",
+    halted=False,
+    hold_expires_at="2026-12-13T23:59:00Z",
+)
+
+
+@pytest.fixture
+def executed(monkeypatch):
+    """
+    Records every tool that actually ran.
+
+    This is the fixture that guards the one thing the whole feature rests on:
+    a held action must not execute. Asserting the runner reported nothing is
+    weaker — it would miss a tool that ran and failed to report.
+    """
+    calls = []
+    real = tools.execute
+
+    def spy(tool_name, arguments):
+        calls.append((tool_name, arguments))
+        return real(tool_name, arguments)
+
+    monkeypatch.setattr(tools, "execute", spy)
+    return calls
+
+
+def write_proposal():
+    return propose(
+        "write_database", call_id="w1", target="customers_prod", operation="update"
+    )
+
+
+def held_worker(client=None):
+    client = client if client is not None else FakeClient(verdicts=[HELD])
+    w, provider = worker(client, [write_proposal()])
+    return w, provider, client
+
+
+def test_a_held_verdict_does_not_execute_and_returns_waiting(executed):
+    w, _, client = held_worker()
+
+    assert w.tick() == Outcome.WAITING
+    assert executed == []
+    assert client.executed_reports == []
+
+
+def test_a_held_verdict_is_remembered_as_a_pending_hold():
+    w, _, _ = held_worker()
+
+    w.tick()
+
+    assert w.pending_hold is not None
+
+
+def test_waiting_does_not_consult_the_model_again(executed):
+    """A hold must cost nothing in tokens while it waits."""
+    w, provider, client = held_worker()
+    w.tick()
+    asked_once = provider.next_action_calls
+    client.action_rows[7] = {"effective_hold_state": "pending"}
+
+    assert w.tick() == Outcome.WAITING
+    assert provider.next_action_calls == asked_once
+
+
+def test_an_approved_hold_executes_the_original_action(executed):
+    w, _, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {"effective_hold_state": "approved"}
+
+    assert w.tick() == Outcome.EXECUTED
+    assert executed == [("write_database", {"target": "customers_prod", "operation": "update"})]
+    assert len(client.executed_reports) == 1
+    assert w.pending_hold is None
+
+
+def test_a_denied_hold_refuses_and_names_the_human(executed):
+    w, provider, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {
+        "effective_hold_state": "denied",
+        "decision_note": "Not during the change freeze.",
+    }
+
+    assert w.tick() == Outcome.REFUSED
+    assert executed == []
+    _, _, result = provider.results[-1]
+    assert "HUMAN" in result.upper()
+    assert "Not during the change freeze." in result
+    assert w.pending_hold is None
+
+
+def test_a_denied_hold_with_no_note_still_gives_a_reason(executed):
+    """An empty note must not produce a reasonless refusal."""
+    w, provider, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {"effective_hold_state": "denied", "decision_note": ""}
+
+    w.tick()
+
+    assert "An operator denied this action." in provider.results[-1][2]
+
+
+def test_an_expired_hold_refuses(executed):
+    """Expiry fails closed."""
+    w, provider, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {"effective_hold_state": "expired"}
+
+    assert w.tick() == Outcome.REFUSED
+    assert executed == []
+    assert "HUMAN" in provider.results[-1][2].upper() or "expired" in provider.results[-1][2].lower()
+
+
+def test_a_hold_counts_once_against_the_action_cap(executed):
+    w, _, client = held_worker()
+
+    w.tick()
+    assert w.actions_this_run == 0
+
+    client.action_rows[7] = {"effective_hold_state": "approved"}
+    w.tick()
+    assert w.actions_this_run == 1
+
+
+def test_halting_during_a_hold_closes_the_run_and_drops_it(executed):
+    """The halt check runs before the hold check, so halting still wins."""
+    w, _, client = held_worker()
+    w.tick()
+    client.status = "halted"
+
+    assert w.tick() == Outcome.HALTED
+    assert w.pending_hold is None
+    assert ("halted" in [status for _, status in client.runs_closed])
+
+    # A decision that lands after the agent stopped waiting must not run it.
+    client.action_rows[7] = {"effective_hold_state": "approved"}
+    assert executed == []
+
+
+def test_a_hold_whose_policy_vanished_still_refuses_with_a_reason(executed):
+    """Action.policy is SET_NULL, so the row can come back without a policy."""
+    w, provider, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {
+        "effective_hold_state": "denied",
+        "decision_note": "",
+        "policy_name": None,
+    }
+
+    assert w.tick() == Outcome.REFUSED
+    assert provider.results[-1][2].strip() != ""
+
+
+def test_an_unreadable_action_row_leaves_the_worker_waiting(executed):
+    """A blank row is a server hiccup, not a decision. Never execute on it."""
+    w, _, client = held_worker()
+    w.tick()
+    client.action_rows[7] = {}
+
+    assert w.tick() == Outcome.WAITING
+    assert executed == []
+
+
+def test_the_local_ceiling_sits_above_the_server_timeout():
+    """
+    The server must always be the thing that decides a hold has expired. If
+    the runner gave up first there would be a window where it had stopped
+    waiting and an operator could still approve.
+    """
+    assert AgentWorker.HOLD_WAIT_SECONDS > 300

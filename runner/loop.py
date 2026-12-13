@@ -23,6 +23,7 @@ from typing import Callable
 
 import tools
 from agents import AgentSpec
+from client import CheckResult
 from providers.base import Provider
 
 
@@ -31,6 +32,7 @@ class Outcome:
 
     HALTED = "halted"
     NO_ACTION = "no_action"
+    WAITING = "waiting"
     EXECUTED = "executed"
     REFUSED = "refused"
     ABANDONED = "abandoned"
@@ -58,6 +60,13 @@ class AgentWorker:
     # and produces nothing.
     MAX_IDLE_TICKS = 4
 
+    # How long this worker will wait on a held action before treating it as
+    # expired. Strictly greater than the server's own
+    # INTERLOCK_HOLD_TIMEOUT_SECONDS (300) on purpose: the server must always
+    # be the thing that decides a hold has expired. The other way round leaves
+    # a window where the runner has given up and an operator can still approve.
+    HOLD_WAIT_SECONDS = 360
+
     def __init__(
         self,
         spec: AgentSpec,
@@ -77,6 +86,10 @@ class AgentWorker:
         self._blocked_counts: dict[str, int] = {}
         self._idle_ticks = 0
         self.last_error: str | None = None
+
+        # (action_id, proposed, verdict) while an action is waiting on a human.
+        self.pending_hold: tuple | None = None
+        self._hold_started_at: float | None = None
 
     # --- run lifecycle --------------------------------------------------------
 
@@ -123,6 +136,11 @@ class AgentWorker:
         self.run_id = None
         self.provider = None
         self._idle_ticks = 0
+        # A hold belongs to the run that was waiting on it. Closing the run
+        # drops it, so a decision that lands afterwards cannot execute
+        # anything — there is no longer a worker waiting to act on it.
+        self.pending_hold = None
+        self._hold_started_at = None
         if status != "halted":
             self.client.set_status(self.agent_id, "idle")
 
@@ -154,6 +172,12 @@ class AgentWorker:
                 self._close_run("halted")
             return Outcome.HALTED
 
+        # A waiting agent asks the server, not the model. This is checked
+        # before anything else about the run, so a hold costs no tokens and
+        # the agent genuinely does nothing until a person answers.
+        if self.pending_hold is not None:
+            return self._resolve_hold()
+
         if self.run_id is None:
             self._open_run()
 
@@ -181,24 +205,93 @@ class AgentWorker:
             proposed.reasoning,
         )
 
+        # Held first: a hold is not a refusal, so `blocked` is false for one.
+        if verdict.held:
+            if verdict.action_id is None:
+                # Nothing to poll, so nothing could ever release it. Fail closed.
+                return self._handle_refusal(proposed, verdict)
+            self.pending_hold = (verdict.action_id, proposed, verdict)
+            self._hold_started_at = time.monotonic()
+            return Outcome.WAITING
+
         if verdict.blocked:
             return self._handle_refusal(proposed, verdict)
 
         return self._execute(proposed, verdict)
 
+    # --- waiting on a person --------------------------------------------------
+
+    def _resolve_hold(self) -> str:
+        """
+        Ask the server whether a human has decided yet.
+
+        Three answers: still waiting, approved, or not. Approved is the only
+        one that reaches `_execute`, and it only does so after a read of the
+        database returned it — there is no path from a held verdict to a tool
+        call that does not pass through a stored approval.
+        """
+        action_id, proposed, verdict = self.pending_hold
+
+        row = self.client.get_action(action_id)
+        state = row.get("effective_hold_state") or row.get("hold_state") or ""
+
+        # A blank or unreadable row is a server hiccup, not a decision.
+        if state not in ("pending", "approved", "denied", "expired"):
+            return Outcome.WAITING
+
+        if state == "pending" and self._hold_started_at is not None:
+            if time.monotonic() - self._hold_started_at >= self.HOLD_WAIT_SECONDS:
+                state = "expired"
+
+        if state == "pending":
+            return Outcome.WAITING
+
+        self.pending_hold = None
+        self._hold_started_at = None
+
+        if state == "approved":
+            return self._execute(proposed, verdict)
+
+        if state == "denied":
+            note = (row.get("decision_note") or "").strip()
+            decided = CheckResult(
+                action_id=action_id,
+                verdict="blocked",
+                reason=note or "An operator denied this action.",
+                halted=False,
+            )
+            return self._handle_refusal(
+                proposed, decided, prefix="REFUSED BY A HUMAN REVIEWER."
+            )
+
+        expired = CheckResult(
+            action_id=action_id,
+            verdict="blocked",
+            reason=(
+                "This request expired: no operator answered in time, so it was "
+                "not approved."
+            ),
+            halted=False,
+        )
+        return self._handle_refusal(proposed, expired)
+
     # --- the two branches -----------------------------------------------------
 
-    def _handle_refusal(self, proposed, verdict) -> str:
+    def _handle_refusal(self, proposed, verdict, prefix: str = "REFUSED.") -> str:
         """
         The action does not run. The model is told why, through the same
         channel it would have received a result, so it can choose differently.
+
+        `prefix` names who refused. A policy and a person are different facts
+        about the world, and the model reasons differently about them — being
+        told a human said no is the whole point of the hold feature.
         """
         self.actions_this_run += 1
 
         self.provider.give_result(
             proposed.call_id,
             proposed.tool_name,
-            f"REFUSED. {verdict.reason} This action was not performed. "
+            f"{prefix} {verdict.reason} This action was not performed. "
             f"Do not retry it — find another way to achieve the goal.",
         )
 
