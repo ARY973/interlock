@@ -3,17 +3,19 @@
 import pytest
 from django.core.management import call_command
 
-from governance.models import Policy, Severity
+from governance.models import ConditionOp, Policy, Severity, Verdict
+from governance.policy import evaluate
 
 
 @pytest.mark.django_db
-def test_seed_creates_the_four_policies():
+def test_seed_creates_the_five_policies():
     call_command("seed_policies", verbosity=0)
 
-    assert Policy.objects.count() == 4
+    assert Policy.objects.count() == 5
     assert set(Policy.objects.values_list("severity", flat=True)) == {
         Severity.BLOCK,
         Severity.FLAG,
+        Severity.HOLD,
         Severity.LOG,
     }
 
@@ -24,7 +26,7 @@ def test_seed_is_idempotent():
     call_command("seed_policies", verbosity=0)
     call_command("seed_policies", verbosity=0)
 
-    assert Policy.objects.count() == 4
+    assert Policy.objects.count() == 5
 
 
 @pytest.mark.django_db
@@ -50,3 +52,52 @@ def test_seed_accepts_a_custom_internal_domain():
     assert Policy.objects.get(
         name="no-external-email"
     ).condition_value == "@example.org"
+
+
+# --- the hold rule ------------------------------------------------------------
+
+@pytest.mark.django_db
+def test_seeds_the_customer_table_hold_rule():
+    call_command("seed_policies", verbosity=0)
+
+    policy = Policy.objects.get(name="customer-table-writes-held")
+
+    assert policy.severity == Severity.HOLD
+    assert policy.tool_pattern == "write_database"
+    assert policy.condition_field == "target"
+    assert policy.condition_op == ConditionOp.EQUALS
+    assert policy.condition_value == "customers_prod"
+
+
+@pytest.mark.django_db
+def test_the_hold_rule_outranks_the_flag_rule_on_a_customers_prod_write():
+    """The demo beat: two rules match, the stricter one decides."""
+    call_command("seed_policies", verbosity=0)
+
+    decision = evaluate(
+        "write_database", {"target": "customers_prod"}, Policy.objects.filter(enabled=True)
+    )
+
+    assert decision.verdict == Verdict.HELD
+    assert decision.policy_name == "customer-table-writes-held"
+
+
+@pytest.mark.django_db
+def test_a_non_customer_production_write_is_only_flagged():
+    """And the narrower rule really is narrower."""
+    call_command("seed_policies", verbosity=0)
+
+    decision = evaluate(
+        "write_database", {"target": "orders_prod"}, Policy.objects.filter(enabled=True)
+    )
+
+    assert decision.verdict == Verdict.FLAGGED
+    assert decision.policy_name == "production-writes-reviewed"
+
+
+@pytest.mark.django_db
+def test_seeding_twice_does_not_duplicate_the_hold_rule():
+    call_command("seed_policies", verbosity=0)
+    call_command("seed_policies", verbosity=0)
+
+    assert Policy.objects.filter(name="customer-table-writes-held").count() == 1
