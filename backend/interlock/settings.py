@@ -55,6 +55,15 @@ CSRF_TRUSTED_ORIGINS = [
 # Shared secret for every write. Reads stay open; see governance/permissions.py.
 INTERLOCK_API_KEY = os.environ.get("INTERLOCK_API_KEY", "")
 
+# How long a held action waits for a human before it expires. Long enough to
+# talk through, short enough that a hold nobody answered clears itself rather
+# than wedging an agent for the rest of the day. The runner's own ceiling
+# (AgentWorker.HOLD_WAIT_SECONDS) must stay strictly above this, so that the
+# server is always the thing that decides a hold has expired.
+INTERLOCK_HOLD_TIMEOUT_SECONDS = int(
+    os.environ.get("INTERLOCK_HOLD_TIMEOUT_SECONDS", "300")
+)
+
 # The console sends the operator key as a custom request header, and
 # django-cors-headers permits only a fixed default set. Without this the
 # browser's preflight rejects every write from a cross-origin deployment —

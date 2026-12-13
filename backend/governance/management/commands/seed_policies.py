@@ -52,6 +52,19 @@ def policy_definitions(internal_domain: str) -> list[dict]:
             "severity": Severity.FLAG,
         },
         {
+            "name": "customer-table-writes-held",
+            "description": (
+                "Writing to the live customer table is permitted, but a person "
+                "decides each one. The agent is not refused — it waits, and "
+                "carries on with whatever the operator says."
+            ),
+            "tool_pattern": "write_database",
+            "condition_field": "target",
+            "condition_op": ConditionOp.EQUALS,
+            "condition_value": "customers_prod",
+            "severity": Severity.HOLD,
+        },
+        {
             "name": "customer-reads-audited",
             "description": (
                 "Reading customer records is ordinary work, but it is never "

@@ -21,6 +21,7 @@ import type { Policy, Severity } from '../../store/types';
 const severityTone: Record<Severity, string> = {
   log: color.muted,
   flag: color.caution,
+  hold: color.hold,
   block: color.stop,
   halt: color.stop,
 };
@@ -28,6 +29,7 @@ const severityTone: Record<Severity, string> = {
 const severityWord: Record<Severity, string> = {
   log: 'recorded',
   flag: 'flagged',
+  hold: 'held for a person',
   block: 'stopped',
   halt: 'agent halted',
 };

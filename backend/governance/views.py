@@ -6,7 +6,11 @@ it earns that because it is a decision, not a record: it is the only place in
 the system where something is permitted or refused.
 """
 
+from datetime import timedelta
+
+from django.conf import settings
 from django.db.models import Count
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action as drf_action
@@ -20,6 +24,7 @@ from .models import (
     Agent,
     AgentMessage,
     AgentStatus,
+    HoldState,
     Incident,
     IncidentStatus,
     Policy,
@@ -34,6 +39,7 @@ from .serializers import (
     ActionSerializer,
     AgentMessageSerializer,
     AgentSerializer,
+    HoldDecisionSerializer,
     IncidentSerializer,
     PolicySerializer,
     RunDetailSerializer,
@@ -50,6 +56,11 @@ DEFAULT_ACTION_LIMIT = 100
 VERDICT_STATUS = {
     Verdict.ALLOWED: status.HTTP_200_OK,
     Verdict.FLAGGED: status.HTTP_202_ACCEPTED,
+    # Held is also 202, and the pairing is deliberate: a 2xx means the action
+    # was recorded and the caller must read `verdict` from the body, while a
+    # 403 means refused outright. 202 is literally "accepted for processing,
+    # not completed", which is what a hold is.
+    Verdict.HELD: status.HTTP_202_ACCEPTED,
     Verdict.BLOCKED: status.HTTP_403_FORBIDDEN,
 }
 
@@ -138,6 +149,22 @@ class ActionViewSet(
         if agent:
             qs = qs.filter(run__agent_id=agent)
 
+        # The raw column, for the runner's own polling and for debugging.
+        hold_state = self.request.query_params.get("hold_state")
+        if hold_state:
+            qs = qs.filter(hold_state=hold_state)
+
+        # What the console means by "a hold": held, undecided, and not past
+        # its deadline. A filter on the column alone cannot exclude an expired
+        # hold, because expiry is computed rather than stored — so the console
+        # asks for this instead of for hold_state=pending.
+        if self.request.query_params.get("pending_holds") == "true":
+            qs = qs.filter(
+                verdict=Verdict.HELD,
+                hold_state=HoldState.PENDING,
+                hold_expires_at__gt=timezone.now(),
+            )
+
         if self.action != "list":
             return qs
 
@@ -150,6 +177,78 @@ class ActionViewSet(
     def perform_update(self, serializer):
         """The runner reports back after executing; stamp when that happened."""
         serializer.save(executed_at=timezone.now())
+
+    @drf_action(detail=True, methods=["post"])
+    def decide(self, request, pk=None):
+        """
+        A human approves or denies a held action. This is the human in the loop.
+
+        It answers 409 rather than 200 for an action that is not a pending hold,
+        including one whose deadline has passed: the agent has already been told
+        no by then, so honouring a late approval would record a decision that
+        never reached anything.
+        """
+        payload = HoldDecisionSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        decision = payload.validated_data["decision"]
+        note = payload.validated_data["note"]
+        decided_by = request.user if request.user.is_authenticated else None
+
+        with transaction.atomic():
+            # Locked so two operators clicking Approve and Deny at the same
+            # moment serialise instead of both believing they won.
+            try:
+                action = Action.objects.select_for_update().get(pk=pk)
+            except Action.DoesNotExist:
+                raise Http404
+
+            if action.verdict != Verdict.HELD:
+                return Response(
+                    {"detail": (
+                        f"Action {action.id} was {action.verdict}, not held. "
+                        f"There is nothing to decide."
+                    )},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            current = action.effective_hold_state
+            if current != HoldState.PENDING:
+                explanation = (
+                    "the agent stopped waiting and was told no"
+                    if current == HoldState.EXPIRED
+                    else f"it was already {current}"
+                )
+                return Response(
+                    {"detail": (
+                        f"Action {action.id} is no longer waiting for a decision — "
+                        f"{explanation}."
+                    )},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            action.hold_state = (
+                HoldState.APPROVED if decision == "approve" else HoldState.DENIED
+            )
+            action.decided_at = timezone.now()
+            action.decision_note = note
+            action.decided_by = decided_by
+            action.save(
+                update_fields=[
+                    "hold_state", "decided_at", "decision_note", "decided_by",
+                ]
+            )
+
+            # The hold has been answered, so its queue entry is closed with it.
+            Incident.objects.filter(action=action).exclude(
+                status=IncidentStatus.RESOLVED
+            ).update(
+                status=IncidentStatus.RESOLVED,
+                note=note,
+                resolved_at=timezone.now(),
+                resolved_by=decided_by,
+            )
+
+        return Response(ActionSerializer(action).data, status=status.HTTP_200_OK)
 
     @drf_action(detail=False, methods=["post"])
     def check(self, request):
@@ -183,6 +282,8 @@ class ActionViewSet(
             data["tool_name"], data["arguments"], Policy.objects.filter(enabled=True)
         )
         halting = decision.severity == Severity.HALT
+        # One severity decides, so these are mutually exclusive by construction.
+        holding = decision.severity == Severity.HOLD
 
         with transaction.atomic():
             created = Action.objects.create(
@@ -193,6 +294,13 @@ class ActionViewSet(
                 verdict=decision.verdict,
                 policy_id=decision.policy_id,
                 reasoning=data["reasoning"],
+                hold_state=HoldState.PENDING if holding else "",
+                hold_expires_at=(
+                    timezone.now()
+                    + timedelta(seconds=settings.INTERLOCK_HOLD_TIMEOUT_SECONDS)
+                    if holding
+                    else None
+                ),
             )
 
             # A human only needs telling when something was flagged or refused.
@@ -212,6 +320,8 @@ class ActionViewSet(
                 "policy": decision.policy_name,
                 "reason": decision.reason,
                 "halted": halting,
+                # The runner needs to know how long it is waiting for.
+                "hold_expires_at": created.hold_expires_at,
             },
             status=VERDICT_STATUS[decision.verdict],
         )

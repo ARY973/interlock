@@ -20,13 +20,18 @@ from .models import ConditionOp, Severity, Verdict
 SEVERITY_RANK: dict[str, int] = {
     Severity.LOG: 0,
     Severity.FLAG: 1,
-    Severity.BLOCK: 2,
-    Severity.HALT: 3,
+    # Hold sits above flag because the action does not proceed, and below
+    # block because it still might. So when a broad flag rule and a narrow
+    # hold rule both match, the hold decides; a block always beats both.
+    Severity.HOLD: 2,
+    Severity.BLOCK: 3,
+    Severity.HALT: 4,
 }
 
 SEVERITY_TO_VERDICT: dict[str, str] = {
     Severity.LOG: Verdict.ALLOWED,
     Severity.FLAG: Verdict.FLAGGED,
+    Severity.HOLD: Verdict.HELD,
     Severity.BLOCK: Verdict.BLOCKED,
     Severity.HALT: Verdict.BLOCKED,
 }
@@ -165,6 +170,14 @@ def _describe(policy: Any, tool_name: str, verdict: str) -> str:
         lead = f"Policy '{policy.name}' logged this use of {tool_name}"
     elif verdict == Verdict.FLAGGED:
         lead = f"Policy '{policy.name}' flagged this use of {tool_name} for human review"
+    elif verdict == Verdict.HELD:
+        # Not a refusal. This sentence is the API's own account of the
+        # decision and reaches the model verbatim, so it must not say the
+        # opposite of what happened.
+        lead = (
+            f"Policy '{policy.name}' held this use of {tool_name} "
+            f"for a person to decide"
+        )
     else:
         lead = f"Policy '{policy.name}' blocked this use of {tool_name}"
 

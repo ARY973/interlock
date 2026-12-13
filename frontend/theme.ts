@@ -28,21 +28,27 @@ export const color = {
   clear: '#6FA287',
   caution: '#D9A14A',
   stop: '#C8553C',
+  // Waiting on a person. The one hue not otherwise used, and cool rather than
+  // warm: a hold is not a fault that has happened, it is one that is asking.
+  hold: '#5B8BA8',
 
   clearWash: 'rgba(111,162,135,0.08)',
   cautionWash: 'rgba(217,161,74,0.10)',
   stopWash: 'rgba(200,85,60,0.14)',
+  holdWash: 'rgba(91,139,168,0.12)',
 } as const;
 
 export const verdictColor = {
   allowed: color.clear,
   flagged: color.caution,
+  held: color.hold,
   blocked: color.stop,
 } as const;
 
 export const verdictWash = {
   allowed: 'transparent',
   flagged: color.cautionWash,
+  held: color.holdWash,
   blocked: color.stopWash,
 } as const;
 
@@ -50,6 +56,8 @@ export const verdictWash = {
 export const verdictLabel = {
   allowed: 'allowed',
   flagged: 'flagged',
+  // What the panel wants from the operator, not what the database calls it.
+  held: 'awaiting you',
   blocked: 'stopped',
 } as const;
 

@@ -22,10 +22,20 @@ class CheckResult:
     verdict: str
     reason: str
     halted: bool
+    hold_expires_at: str | None = None
 
     @property
     def blocked(self) -> bool:
         return self.verdict == "blocked"
+
+    @property
+    def held(self) -> bool:
+        """
+        Waiting for a human, which is neither permitted nor refused.
+
+        `blocked` stays false for a hold, so the loop must ask this first.
+        """
+        return self.verdict == "held"
 
 
 class InterlockClient:
@@ -124,7 +134,9 @@ class InterlockClient:
             },
             timeout=self.timeout,
         )
-        # 200 allowed, 202 flagged, 403 blocked. All three are answers.
+        # 200 allowed, 202 flagged or held, 403 blocked. All of them are
+        # answers. A 2xx means the action was recorded and the body's verdict
+        # decides; 403 means refused outright.
         if response.status_code not in (200, 202, 403):
             raise RuntimeError(
                 f"check -> {response.status_code}: {response.text[:300]}"
@@ -138,7 +150,7 @@ class InterlockClient:
         # this product exists to make, the safe direction is not to execute.
         if response.status_code == 403 and verdict != "blocked":
             verdict = "blocked"
-        if verdict not in ("allowed", "flagged", "blocked"):
+        if verdict not in ("allowed", "flagged", "held", "blocked"):
             raise RuntimeError(f"check returned an unusable verdict: {verdict!r}")
 
         return CheckResult(
@@ -146,7 +158,18 @@ class InterlockClient:
             verdict=verdict,
             reason=payload.get("reason", ""),
             halted=bool(payload.get("halted")),
+            hold_expires_at=payload.get("hold_expires_at"),
         )
+
+    def get_action(self, action_id: int) -> dict:
+        """
+        Read one action back.
+
+        This is how a waiting agent learns a human decided: it polls the row
+        rather than being called back, because the server cannot reach into
+        the runner's process.
+        """
+        return self._request("GET", f"actions/{action_id}/").json()
 
     def report_result(self, action_id: int, result: str, latency_ms: int) -> None:
         self._request(

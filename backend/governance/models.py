@@ -10,6 +10,7 @@ invisible side effect.
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class AgentStatus(models.TextChoices):
@@ -28,6 +29,7 @@ class RunStatus(models.TextChoices):
 class Verdict(models.TextChoices):
     ALLOWED = "allowed", "Allowed"
     FLAGGED = "flagged", "Flagged"
+    HELD = "held", "Held for approval"
     BLOCKED = "blocked", "Blocked"
 
 
@@ -36,6 +38,7 @@ class Severity(models.TextChoices):
 
     LOG = "log", "Log"
     FLAG = "flag", "Flag"
+    HOLD = "hold", "Hold for approval"
     BLOCK = "block", "Block"
     HALT = "halt", "Halt the agent"
 
@@ -48,6 +51,23 @@ class ConditionOp(models.TextChoices):
     ENDSWITH = "endswith", "ends with"
     NOT_ENDSWITH = "not_endswith", "does not end with"
     ANY = "any", "any use of this tool"
+
+
+class HoldState(models.TextChoices):
+    """
+    Where a held action stands.
+
+    Only an action a `hold` policy stopped has one of these; every other
+    action carries the empty string. `expired` is never written by the
+    decision endpoint — it is what `Action.effective_hold_state` returns for a
+    pending hold whose deadline has passed, which is how expiry works without
+    a background job that could be asleep when it matters.
+    """
+
+    PENDING = "pending", "Waiting for a decision"
+    APPROVED = "approved", "Approved"
+    DENIED = "denied", "Denied"
+    EXPIRED = "expired", "Expired without an answer"
 
 
 class IncidentStatus(models.TextChoices):
@@ -154,6 +174,27 @@ class Action(models.Model):
     result = models.TextField(null=True, blank=True)
     latency_ms = models.PositiveIntegerField(null=True, blank=True)
     executed_at = models.DateTimeField(null=True, blank=True)
+
+    # --- hold for approval ---------------------------------------------------
+    # Empty for every action that was not held. A held action is written
+    # `pending` with a deadline, and a human's decision is recorded here
+    # rather than only in the incident, because the decision is what the
+    # runner polls for before it will execute anything.
+    hold_state = models.CharField(
+        max_length=10, choices=HoldState.choices, blank=True, default=""
+    )
+    hold_expires_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hold_decisions",
+        help_text="Null until Interlock has user accounts; the column is where attribution goes.",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -161,10 +202,28 @@ class Action(models.Model):
         indexes = [
             models.Index(fields=["-created_at"]),
             models.Index(fields=["verdict"]),
+            models.Index(fields=["hold_state"]),
         ]
 
     def __str__(self):
         return f"{self.tool_name} -> {self.verdict}"
+
+    @property
+    def effective_hold_state(self) -> str:
+        """
+        What this hold actually is right now, deadline included.
+
+        A pending hold whose `hold_expires_at` has passed reads as expired
+        without anything having written that to the database. Expiry therefore
+        cannot be missed, and it fails closed: an expired hold denies.
+        """
+        if self.hold_state != HoldState.PENDING:
+            return self.hold_state
+        if self.hold_expires_at is None:
+            return self.hold_state
+        if self.hold_expires_at <= timezone.now():
+            return HoldState.EXPIRED
+        return self.hold_state
 
 
 class AgentMessage(models.Model):

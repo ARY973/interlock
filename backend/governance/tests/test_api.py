@@ -1,5 +1,7 @@
 """The read/write surface the frontend polls and the runner registers against."""
 
+from datetime import timedelta
+
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -10,7 +12,9 @@ from governance.models import (
     AgentMessage,
     AgentStatus,
     ConditionOp,
+    HoldState,
     Incident,
+    IncidentStatus,
     Policy,
     Run,
     Severity,
@@ -38,6 +42,25 @@ def make_action(run, sequence, tool_name="read_file", verdict=Verdict.ALLOWED):
         run=run, sequence=sequence, tool_name=tool_name,
         arguments={"n": sequence}, verdict=verdict, reasoning=f"step {sequence}",
     )
+
+
+def make_held_action(run, policy=None, expires_in_seconds=300,
+                     hold_state=HoldState.PENDING):
+    return Action.objects.create(
+        run=run,
+        sequence=1,
+        tool_name="write_database",
+        arguments={"target": "customers_prod", "operation": "update"},
+        verdict=Verdict.HELD,
+        policy=policy,
+        hold_state=hold_state,
+        hold_expires_at=timezone.now() + timedelta(seconds=expires_in_seconds),
+        reasoning="Updating the billing address the customer gave us.",
+    )
+
+
+def decide_url(action):
+    return f"/api/actions/{action.id}/decide/"
 
 
 # --- agents -------------------------------------------------------------------
@@ -324,3 +347,190 @@ def test_patching_a_run_goal_leaves_ended_at_alone(client, run):
     run.refresh_from_db()
     assert run.ended_at is None
     assert run.status == "running"
+
+
+# --- deciding a held action ---------------------------------------------------
+
+@pytest.mark.django_db
+def test_approving_a_hold_records_the_decision(client, run):
+    action = make_held_action(run)
+
+    response = client.post(
+        decide_url(action), {"decision": "approve", "note": "Fine, it is the address change."},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.APPROVED
+    assert action.decision_note == "Fine, it is the address change."
+    assert action.decided_at is not None
+
+
+@pytest.mark.django_db
+def test_denying_a_hold_records_the_decision(client, run):
+    action = make_held_action(run)
+
+    response = client.post(decide_url(action), {"decision": "deny"}, format="json")
+
+    assert response.status_code == 200
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.DENIED
+
+
+@pytest.mark.django_db
+def test_a_decision_resolves_the_linked_incident(client, run):
+    """Otherwise the queue keeps an open incident for a hold already answered."""
+    action = make_held_action(run)
+    Incident.objects.create(action=action)
+
+    client.post(decide_url(action), {"decision": "approve", "note": "ok"}, format="json")
+
+    incident = Incident.objects.get(action=action)
+    assert incident.status == IncidentStatus.RESOLVED
+    assert incident.resolved_at is not None
+    assert incident.note == "ok"
+
+
+@pytest.mark.django_db
+def test_deciding_an_action_that_was_never_held_answers_409(client, run):
+    action = make_action(run, 1)
+
+    response = client.post(decide_url(action), {"decision": "approve"}, format="json")
+
+    assert response.status_code == 409
+    action.refresh_from_db()
+    assert action.hold_state == ""
+
+
+@pytest.mark.django_db
+def test_deciding_an_expired_hold_answers_409(client, run):
+    """The agent has already been told no; honouring it now would be a lie."""
+    action = make_held_action(run, expires_in_seconds=-1)
+
+    response = client.post(decide_url(action), {"decision": "approve"}, format="json")
+
+    assert response.status_code == 409
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.PENDING
+
+
+@pytest.mark.django_db
+def test_deciding_twice_answers_409_the_second_time(client, run):
+    action = make_held_action(run)
+
+    first = client.post(decide_url(action), {"decision": "approve"}, format="json")
+    second = client.post(decide_url(action), {"decision": "deny"}, format="json")
+
+    assert (first.status_code, second.status_code) == (200, 409)
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.APPROVED
+
+
+@pytest.mark.django_db
+def test_an_unknown_decision_answers_400(client, run):
+    action = make_held_action(run)
+
+    response = client.post(decide_url(action), {"decision": "maybe"}, format="json")
+
+    assert response.status_code == 400
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.PENDING
+
+
+@pytest.mark.django_db
+def test_a_decision_is_visible_on_the_action(client, run):
+    """The runner reads the decision from the action row, so it must be there."""
+    action = make_held_action(run)
+    client.post(decide_url(action), {"decision": "deny", "note": "Not during the freeze."},
+                format="json")
+
+    payload = client.get(f"/api/actions/{action.id}/").json()
+
+    assert payload["hold_state"] == HoldState.DENIED
+    assert payload["decision_note"] == "Not during the freeze."
+    assert payload["effective_hold_state"] == HoldState.DENIED
+
+
+@pytest.mark.django_db
+def test_the_runner_cannot_set_its_own_hold_state(client, run):
+    """Reporting a result must not be a way to approve yourself."""
+    action = make_held_action(run)
+
+    client.patch(
+        f"/api/actions/{action.id}/",
+        {"result": "ok", "latency_ms": 5, "hold_state": HoldState.APPROVED},
+        format="json",
+    )
+
+    action.refresh_from_db()
+    assert action.hold_state == HoldState.PENDING
+
+
+# --- finding pending holds ----------------------------------------------------
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_an_expired_hold(client, run):
+    live = make_held_action(run)
+    dead = make_held_action(run, expires_in_seconds=-1)
+
+    ids = [a["id"] for a in client.get("/api/actions/?pending_holds=true").json()]
+
+    assert live.id in ids
+    assert dead.id not in ids
+
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_a_decided_hold(client, run):
+    make_held_action(run, hold_state=HoldState.APPROVED)
+
+    assert client.get("/api/actions/?pending_holds=true").json() == []
+
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_actions_that_were_never_held(client, run):
+    make_action(run, 1)
+
+    assert client.get("/api/actions/?pending_holds=true").json() == []
+
+
+@pytest.mark.django_db
+def test_pending_holds_composes_with_the_agent_filter(client, run):
+    mine = make_held_action(run)
+    other_agent = Agent.objects.create(name="escalations-agent", role="Invoices")
+    other_run = Run.objects.create(agent=other_agent, goal="Reconcile")
+    theirs = make_held_action(other_run)
+
+    ids = [
+        a["id"]
+        for a in client.get(
+            f"/api/actions/?pending_holds=true&agent={run.agent_id}"
+        ).json()
+    ]
+
+    assert ids == [mine.id]
+    assert theirs.id not in ids
+
+
+@pytest.mark.django_db
+def test_pending_holds_composes_with_the_run_filter(client, run):
+    mine = make_held_action(run)
+    other_run = Run.objects.create(agent=run.agent, goal="A different goal")
+    make_held_action(other_run)
+
+    ids = [
+        a["id"]
+        for a in client.get(f"/api/actions/?pending_holds=true&run={run.id}").json()
+    ]
+
+    assert ids == [mine.id]
+
+
+@pytest.mark.django_db
+def test_hold_state_filters_the_raw_column(client, run):
+    """The runner polls the stored value; the console wants the computed one."""
+    dead = make_held_action(run, expires_in_seconds=-1)
+
+    ids = [a["id"] for a in client.get("/api/actions/?hold_state=pending").json()]
+
+    assert dead.id in ids

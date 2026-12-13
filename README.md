@@ -10,8 +10,10 @@ in the moment.
 Interlock closes that gap. Every time an agent decides to call a tool, it has
 to describe the call — the tool, the arguments, and its own reason — and get a
 verdict **before anything executes**. A policy engine answers allowed, flagged,
-or stopped. A stopped action never runs, and the refusal is handed back to the
-agent as that call's result, so it has to find another way.
+held, or stopped. A stopped action never runs, and the refusal is handed back
+to the agent as that call's result, so it has to find another way. A held
+action neither runs nor is refused: the agent waits while a person approves or
+denies it in the console, and then does what they decided.
 
 > For the non-technical version, read [docs/explainer.md](docs/explainer.md).
 
@@ -64,11 +66,15 @@ governance layer ought to say what it is for.
           │                                       open an Incident if needed
           │   ◀──── 200 allowed ─────────────────
           │   ◀──── 202 flagged ─────────────────
+          │   ◀──── 202 held ────────────────────
           │   ◀──── 403 stopped ─────────────────
           │
-     200/202 → run the tool, PATCH the result
-     403     → do not run it; feed the refusal
-               back to the model as the result
+     200 → run the tool, PATCH the result
+     202 → read `verdict`: flagged runs the same
+           way; held runs nothing and polls the
+           action until a person decides
+     403 → do not run it; feed the refusal
+           back to the model as the result
                                                           ▲
                                                           │ polls every 1.5s
                                                   Expo web console (EAS)
@@ -188,6 +194,14 @@ halted agent, so it can take no further action even if it ignores the flag.
 WebSockets. Django Channels would mean an ASGI service and more deploy surface,
 and at this cadence the difference is invisible. Channels is the production
 answer.
+
+**An approved hold can be approved too late.** The server expires a hold after
+five minutes and the runner stops waiting after six, so whichever comes first
+tells the agent no. If an approval lands after that, the decision is recorded
+but nothing executes — the console labels that action *approved, not executed*
+rather than implying the tool ran. Attribution is the other half of this: there
+are no user accounts yet, so a decision records what was decided and when, but
+not by whom.
 
 **The agents' tools are sandboxed.** They return plausible fake data. The data
 is fake; the decisions are real.

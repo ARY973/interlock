@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from governance.models import (
     Action,
+    HoldState,
     Agent,
     AgentStatus,
     ConditionOp,
@@ -111,9 +112,74 @@ def test_policy_condition_op_choices_are_the_seven():
     }
 
 
-def test_severity_choices_are_the_four():
-    assert set(Severity.values) == {"log", "flag", "block", "halt"}
+def test_severity_choices_are_the_five():
+    assert set(Severity.values) == {"log", "flag", "hold", "block", "halt"}
 
 
-def test_verdict_choices_are_the_three():
-    assert set(Verdict.values) == {"allowed", "flagged", "blocked"}
+def test_verdict_choices_are_the_four():
+    assert set(Verdict.values) == {"allowed", "flagged", "held", "blocked"}
+
+
+def test_hold_state_choices_are_the_four():
+    assert set(HoldState.values) == {"pending", "approved", "denied", "expired"}
+
+
+# --- hold state ---------------------------------------------------------------
+
+def make_held_action(name, hold_state=HoldState.PENDING, expires_in_seconds=60):
+    """A held action whose expiry can be put either side of now."""
+    return Action.objects.create(
+        run=make_run(name),
+        sequence=1,
+        tool_name="write_database",
+        arguments={"target": "customers_prod"},
+        verdict=Verdict.HELD,
+        hold_state=hold_state,
+        hold_expires_at=timezone.now() + timedelta(seconds=expires_in_seconds),
+        reasoning="Updating the billing address",
+    )
+
+
+@pytest.mark.django_db
+def test_effective_hold_state_is_pending_before_expiry():
+    action = make_held_action("hold-before-expiry")
+
+    assert action.effective_hold_state == HoldState.PENDING
+
+
+@pytest.mark.django_db
+def test_effective_hold_state_is_expired_after_expiry():
+    """Expiry is computed on read, which is why no background job exists."""
+    action = make_held_action("hold-after-expiry", expires_in_seconds=-1)
+
+    assert action.effective_hold_state == HoldState.EXPIRED
+
+
+@pytest.mark.django_db
+def test_a_decided_hold_does_not_expire():
+    """Approved stays approved; expiry only overtakes a hold nobody answered."""
+    action = make_held_action(
+        "hold-already-approved", hold_state=HoldState.APPROVED, expires_in_seconds=-1
+    )
+
+    assert action.effective_hold_state == HoldState.APPROVED
+
+
+@pytest.mark.django_db
+def test_a_pending_hold_with_no_expiry_stamp_stays_pending():
+    """The stamp is what creates the deadline; without one there is none."""
+    action = make_held_action("hold-no-stamp")
+    Action.objects.filter(pk=action.pk).update(hold_expires_at=None)
+    action.refresh_from_db()
+
+    assert action.effective_hold_state == HoldState.PENDING
+
+
+@pytest.mark.django_db
+def test_an_action_that_was_never_held_has_no_hold_state():
+    action = Action.objects.create(
+        run=make_run("never-held"), sequence=1, tool_name="read_file",
+        arguments={}, verdict=Verdict.ALLOWED, reasoning="Checking the queue",
+    )
+
+    assert action.effective_hold_state == ""

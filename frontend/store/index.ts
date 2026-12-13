@@ -15,6 +15,15 @@ const actions = createResourceSlice<Action>('actions', 'actions/');
 const policies = createResourceSlice<Policy>('policies', 'policies/');
 const runs = createResourceSlice<Run>('runs', 'runs/');
 const incidents = createResourceSlice<Incident>('incidents', 'incidents/');
+/**
+ * Actions waiting on a person.
+ *
+ * The same endpoint as `actions`, asked a different question: the server's
+ * `pending_holds=true` means held, undecided and not past its deadline. It is
+ * its own slice rather than a selector over `actions` because the Live screen
+ * caps that stream at 60 rows, and a hold must never fall off the end of it.
+ */
+const holds = createResourceSlice<Action>('holds', 'actions/');
 const messages = createResourceSlice<AgentMessage>('messages', 'messages/');
 
 export const fetchAgents = agents.fetchAll;
@@ -22,6 +31,7 @@ export const fetchActions = actions.fetchAll;
 export const fetchPolicies = policies.fetchAll;
 export const fetchRuns = runs.fetchAll;
 export const fetchIncidents = incidents.fetchAll;
+export const fetchHolds = holds.fetchAll;
 export const fetchMessages = messages.fetchAll;
 
 /* Stats is a single object rather than a list, so it gets its own small slice. */
@@ -97,6 +107,19 @@ export const setAgentStatus = createAsyncThunk(
     apiSend<Agent>('PATCH', `agents/${id}/`, { status })
 );
 
+export const decideHold = createAsyncThunk(
+  'holds/decide',
+  async ({
+    id,
+    decision,
+    note,
+  }: {
+    id: number;
+    decision: 'approve' | 'deny';
+    note?: string;
+  }) => apiSend<Action>('POST', `actions/${id}/decide/`, { decision, note: note ?? '' })
+);
+
 export const resolveIncident = createAsyncThunk(
   'incidents/resolve',
   async ({ id, status, note }: { id: number; status: string; note?: string }) =>
@@ -112,6 +135,7 @@ export const store = configureStore({
     policies: policies.reducer,
     runs: runs.reducer,
     incidents: incidents.reducer,
+    holds: holds.reducer,
     messages: messages.reducer,
     stats: statsSlice.reducer,
     runDetail: runDetailSlice.reducer,

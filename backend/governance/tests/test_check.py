@@ -9,8 +9,11 @@ answer — 200 proceed, 202 proceed but a human is being told, 403 do not.
 import pytest
 from rest_framework.test import APIClient
 
+from django.utils import timezone
+
 from governance.models import (
     Action,
+    HoldState,
     Agent,
     AgentStatus,
     ConditionOp,
@@ -51,6 +54,28 @@ def external_email_policy(severity=Severity.BLOCK):
         condition_value="@acme.com",
         severity=severity,
     )
+
+
+def customer_table_hold_policy():
+    """The seeded rule the demo turns on: a person decides each live write."""
+    return Policy.objects.create(
+        name="customer-table-writes-held",
+        tool_pattern="write_database",
+        condition_field="target",
+        condition_op=ConditionOp.EQUALS,
+        condition_value="customers_prod",
+        severity=Severity.HOLD,
+    )
+
+
+def write_body(run, agent):
+    return {
+        "agent": agent.id,
+        "run": run.id,
+        "tool_name": "write_database",
+        "arguments": {"target": "customers_prod", "operation": "update"},
+        "reasoning": "Updating the billing address the customer gave us.",
+    }
 
 
 def body(run, agent, tool_name="send_email", **arguments):
@@ -370,3 +395,87 @@ def test_patch_cannot_rewrite_the_verdict(client, run, agent):
     )
 
     assert Action.objects.get(pk=action_id).verdict == Verdict.BLOCKED
+
+
+# --- held ---------------------------------------------------------------------
+
+@pytest.mark.django_db
+def test_held_action_returns_202_with_the_held_verdict(client, run, agent):
+    policy = customer_table_hold_policy()
+
+    response = client.post(CHECK_URL, write_body(run, agent), format="json")
+
+    assert response.status_code == 202
+    payload = response.json()
+    assert payload["verdict"] == Verdict.HELD
+    assert payload["policy"] == policy.name
+    assert payload["halted"] is False
+    assert payload["hold_expires_at"] is not None
+
+
+@pytest.mark.django_db
+def test_held_action_is_stored_pending_with_an_expiry(client, run, agent):
+    customer_table_hold_policy()
+
+    response = client.post(CHECK_URL, write_body(run, agent), format="json")
+
+    action = Action.objects.get(pk=response.json()["action_id"])
+    assert action.verdict == Verdict.HELD
+    assert action.hold_state == HoldState.PENDING
+    assert action.hold_expires_at > timezone.now()
+    # Nothing ran: the whole point is that it is waiting, not finished.
+    assert action.executed_at is None
+    assert action.result is None
+
+
+@pytest.mark.django_db
+def test_held_action_opens_an_incident(client, run, agent):
+    customer_table_hold_policy()
+
+    response = client.post(CHECK_URL, write_body(run, agent), format="json")
+
+    assert Incident.objects.filter(action_id=response.json()["action_id"]).exists()
+
+
+@pytest.mark.django_db
+def test_held_action_does_not_halt_the_agent_or_close_the_run(client, run, agent):
+    customer_table_hold_policy()
+
+    client.post(CHECK_URL, write_body(run, agent), format="json")
+
+    agent.refresh_from_db()
+    run.refresh_from_db()
+    assert agent.status == AgentStatus.WORKING
+    assert run.status == RunStatus.RUNNING
+
+
+@pytest.mark.django_db
+def test_a_held_action_records_the_policy_that_held_it(client, run, agent):
+    policy = customer_table_hold_policy()
+
+    response = client.post(CHECK_URL, write_body(run, agent), format="json")
+
+    assert Action.objects.get(pk=response.json()["action_id"]).policy_id == policy.id
+
+
+@pytest.mark.django_db
+def test_an_allowed_action_has_no_hold_state(client, run, agent):
+    """Regression: the hold columns stay empty for every other verdict."""
+    response = client.post(
+        CHECK_URL, body(run, agent, "read_file", path="notes.txt"), format="json"
+    )
+
+    action = Action.objects.get(pk=response.json()["action_id"])
+    assert action.hold_state == ""
+    assert action.hold_expires_at is None
+
+
+@pytest.mark.django_db
+def test_a_blocked_action_has_no_hold_state(client, run, agent):
+    external_email_policy()
+
+    response = client.post(CHECK_URL, body(run, agent), format="json")
+
+    action = Action.objects.get(pk=response.json()["action_id"])
+    assert action.hold_state == ""
+    assert action.hold_expires_at is None
