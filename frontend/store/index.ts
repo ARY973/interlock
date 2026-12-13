@@ -143,6 +143,19 @@ export const store = configureStore({
 });
 
 export type RootState = ReturnType<typeof store.getState>;
+
+/**
+ * The holds the console should act on.
+ *
+ * The server already means exactly this by `pending_holds=true`, so this is
+ * belt and braces — but an API that predates that parameter ignores it and
+ * returns every action, which would render the whole feed as holds. That is a
+ * real window during a deploy, and a wrong console is worse than a late one.
+ */
+export const selectPendingHolds = (state: RootState): Action[] =>
+  state.holds.data.filter(
+    (a) => a.verdict === 'held' && a.effective_hold_state === 'pending'
+  );
 export type AppDispatch = typeof store.dispatch;
 
 export const useAppDispatch = () => useDispatch<AppDispatch>();

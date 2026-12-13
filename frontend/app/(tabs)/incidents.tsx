@@ -13,6 +13,7 @@ import {
   fetchHolds,
   fetchIncidents,
   resolveIncident,
+  selectPendingHolds,
   useAppDispatch,
   useAppSelector,
 } from '../../store';
@@ -44,7 +45,7 @@ export default function IncidentsScreen() {
   }, 2000);
 
   const incidents = useAppSelector((s) => s.incidents.data);
-  const holds = useAppSelector((s) => s.holds.data);
+  const holds = useAppSelector(selectPendingHolds);
   const error = useAppSelector((s) => s.incidents.error ?? s.holds.error);
   const loaded = useAppSelector((s) => s.incidents.loaded);
   const [notes, setNotes] = useState<Record<number, string>>({});

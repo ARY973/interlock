@@ -14,6 +14,7 @@ import {
   fetchAgents,
   fetchMessages,
   fetchStats,
+  selectPendingHolds,
   setAgentStatus,
   useAppDispatch,
   useAppSelector,
@@ -84,7 +85,7 @@ export default function LiveScreen() {
   const actions = useAppSelector((s) => s.actions.data);
   const messages = useAppSelector((s) => s.messages.data);
   const stats = useAppSelector((s) => s.stats.data);
-  const holds = useAppSelector((s) => s.holds.data);
+  const holds = useAppSelector(selectPendingHolds);
   const error = useAppSelector((s) => s.actions.error ?? s.stats.error);
   const loaded = useAppSelector((s) => s.actions.loaded);
 
