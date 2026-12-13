@@ -37,6 +37,7 @@ MARKS = {
     Outcome.RUN_CLOSED: " run end",
     Outcome.NO_ACTION: "  ..  ",
     Outcome.WAITING: " HOLD ",
+    Outcome.ERROR: " error ",
 }
 
 
@@ -133,15 +134,16 @@ def main(argv=None) -> int:
         for worker in itertools.cycle(workers):
             if args.max_ticks and ticks >= args.max_ticks:
                 break
-            try:
-                outcome = worker.tick()
-            except Exception as exc:
-                # One agent failing must not stop the others.
-                outcome = "error"
-                print(f"  {'error':>8}  {worker.spec.name:<15} {exc}")
-            else:
-                mark = MARKS.get(outcome, outcome)
-                print(f"  {mark:>8}  {worker.spec.name:<15} {_describe(worker)}")
+            # tick() never raises — it catches everything and reports
+            # Outcome.ERROR with the reason on worker.last_error. So the
+            # reason has to be printed here, or the operator sees the bare
+            # word "error" and has nothing to act on.
+            outcome = worker.tick()
+            mark = MARKS.get(outcome, outcome)
+            line = f"  {mark:>8}  {worker.spec.name:<15} {_describe(worker)}"
+            if outcome == Outcome.ERROR and worker.last_error:
+                line += f"  — {worker.last_error}"
+            print(line)
             ticks += 1
             time.sleep(args.tick_seconds)
     except KeyboardInterrupt:
