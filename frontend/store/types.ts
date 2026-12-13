@@ -1,7 +1,9 @@
-export type Verdict = 'allowed' | 'flagged' | 'blocked';
+export type Verdict = 'allowed' | 'flagged' | 'held' | 'blocked';
 export type AgentStatus = 'idle' | 'working' | 'halted';
 export type RunStatus = 'running' | 'completed' | 'halted' | 'failed';
-export type Severity = 'log' | 'flag' | 'block' | 'halt';
+export type Severity = 'log' | 'flag' | 'hold' | 'block' | 'halt';
+/** Empty for every action that was not held by a policy. */
+export type HoldState = '' | 'pending' | 'approved' | 'denied' | 'expired';
 export type ConditionOp =
   | 'equals' | 'not_equals' | 'contains' | 'not_contains'
   | 'endswith' | 'not_endswith' | 'any';
@@ -33,6 +35,13 @@ export type Action = {
   latency_ms: number | null;
   executed_at: string | null;
   created_at: string;
+  /** What a human decided. */
+  hold_state: HoldState;
+  /** What the hold is right now, deadline included. The server computes it. */
+  effective_hold_state: HoldState;
+  hold_expires_at: string | null;
+  decided_at: string | null;
+  decision_note: string;
 };
 
 export type Policy = {

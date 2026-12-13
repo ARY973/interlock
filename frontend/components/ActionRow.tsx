@@ -22,6 +22,30 @@ function summariseArguments(args: Record<string, unknown>): string {
 }
 
 /**
+ * Where a held action stands, in words.
+ *
+ * `approved, not executed` is the one that earns its place: the runner can
+ * stop waiting before a decision lands, and an approved action that never ran
+ * would otherwise be indistinguishable from one that did.
+ */
+function holdNote(action: Action): string | null {
+  switch (action.hold_state) {
+    case 'pending':
+      return action.effective_hold_state === 'expired'
+        ? 'expired without an answer'
+        : 'waiting for a decision';
+    case 'approved':
+      return action.executed_at ? 'approved' : 'approved, not executed';
+    case 'denied':
+      return 'denied';
+    case 'expired':
+      return 'expired without an answer';
+    default:
+      return null;
+  }
+}
+
+/**
  * One line of the stream.
  *
  * Three things are deliberate here. An allowed row is almost untinted, so the
@@ -35,7 +59,11 @@ function summariseArguments(args: Record<string, unknown>): string {
 export function ActionRow({ action, isNewest }: { action: Action; isNewest?: boolean }) {
   const flash = useRef(new Animated.Value(0)).current;
   const reducedMotion = useReducedMotion();
-  const inFlight = action.result === null && action.verdict !== 'blocked';
+  // A held action has no result either, but it is not running — it is waiting,
+  // which holdNote says in words. Dimming it would read as in-flight.
+  const inFlight =
+    action.result === null && action.verdict !== 'blocked' && action.verdict !== 'held';
+  const note = holdNote(action);
 
   useEffect(() => {
     if (!isNewest || reducedMotion) return;
@@ -97,9 +125,26 @@ export function ActionRow({ action, isNewest }: { action: Action; isNewest?: boo
               fontFamily: font.sans,
             }}
           >
-            {action.verdict === 'blocked' ? 'Stopped by ' : 'Flagged by '}
+            {action.verdict === 'blocked'
+              ? 'Stopped by '
+              : action.verdict === 'held'
+                ? 'Held by '
+                : 'Flagged by '}
             {action.policy_name}
             {action.verdict === 'blocked' ? ' — this never ran' : ''}
+          </Text>
+        ) : null}
+
+        {note ? (
+          <Text
+            style={{
+              ...type.small,
+              color: color.hold,
+              marginTop: 3,
+              fontFamily: font.sans,
+            }}
+          >
+            {note}
           </Text>
         ) : null}
       </View>

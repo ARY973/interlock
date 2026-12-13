@@ -17,6 +17,7 @@ const OPERATORS: { value: ConditionOp; label: string }[] = [
 const SEVERITIES: { value: Severity; label: string; help: string }[] = [
   { value: 'log', label: 'Record it', help: 'allowed, but never invisible' },
   { value: 'flag', label: 'Flag it', help: 'allowed, and a human is told' },
+  { value: 'hold', label: 'Ask a person', help: 'the agent waits for approval' },
   { value: 'block', label: 'Stop it', help: 'the action never runs' },
   { value: 'halt', label: 'Halt the agent', help: 'stop it and shut the agent down' },
 ];
