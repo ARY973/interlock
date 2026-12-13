@@ -5,39 +5,100 @@ everything else is setup and follow-through. Beat 5 is the machine deciding.
 Beat 5b is **you** deciding — it is the newer of the two and the one that
 answers the question Andy asked in November.
 
+## Step 0 — from cold, about fifteen minutes before
+
+**First, decide which mode you are running in.** This is the only real
+decision and it is settled by one command:
+
+```
+python3 --version
+```
+
+- **3.10 or newer** → live mode. The agent is a real model deciding for
+  itself, and that is the better demo.
+- **3.9** (what macOS ships) → **scripted mode**. The model SDK will not
+  install on 3.9 at all. Scripted replays a fixed sequence through the
+  identical governance path: same check endpoint, same rules, same verdicts,
+  same holds. Nothing about the thing being demonstrated is faked — only the
+  model's choices are pre-decided. Say so out loud when you start and it
+  costs you nothing.
+
+Do not plan to run the agent from anywhere other than this laptop. A session
+that depends on a network link to another machine is not a plan.
+
+**Then, in order:**
+
+1. **Clear the stream** so the first screen is empty:
+   ```
+   bash ~/projects/interlock/scripts/reset-demo.sh
+   ```
+   It removes the agents, which takes their runs and actions with them, and
+   leaves the five policies alone. It prints what it kept — check that the
+   five are listed and all say `on`.
+
+2. **Open the console** at `https://interlock.expo.app` and **unlock it**:
+   paste the operator key into the box under the title, before anyone is
+   watching. Confirm the line turns green and says you can make changes.
+
+3. **Check Approve is alive.** Still at Step 0, with nothing happening, the
+   buttons will not be there — so trust the unlock line instead. If you have
+   five spare minutes, open a private window, enter the key there and confirm
+   the buttons are not greyed out. This is the one path that has no automated
+   test behind it.
+
+4. **Open the deck** at the cover slide.
+
+5. **Set up the terminal**: font size up, in `~/projects/interlock/runner`,
+   virtual environment active, and the run command **typed but not entered**:
+   ```
+   python main.py --mode scripted --agents billing-agent,support-agent --tick-seconds 4
+   ```
+   (or `--mode live --provider gemini` if you are on 3.10+). Typing a command
+   in front of a room is forty wasted seconds and a chance to typo.
+
+6. **Open the backup recording** in another tab, so switching to it is one
+   click and not a search.
+
+**Then the order on the day:** deck slides 1 to 8 (about two minutes) → the
+link on the last slide opens the console, empty → switch to the terminal and
+press Enter → switch back and let the screen fill.
+
 **Before you walk in**
 
-- [ ] Render service responding — open the API URL and see JSON
-- [ ] Console loads at the EAS URL with no console errors
-- [ ] `cd runner && python main.py --mode live --provider gemini` tested once today
-- [ ] Model is a **lite** one. Measured: gemini-3.8-flash takes ~22s per action
-      because it thinks on every call; gemini-3.1-flash-lite takes ~1.2s. The
-      default is already the fast one — don't 'upgrade' it before the demo.
-- [ ] Database reset so the stream starts empty (`manage.py flush`, then `seed_policies`)
-- [ ] **Console unlocked** — enter the operator key once; writes are refused without it
-- [ ] **Approve and Deny clicked once, by hand**, before the room arrives. A hold
-      is the only beat that needs a button to work rather than a screen to update.
-- [ ] Backup recording open in a second tab, in case the room's network fails
-- [ ] Terminal font size up — people at the back read the runner output too
+- [ ] `reset-demo.sh` run, five policies listed, all `on`
+- [ ] Console open and unlocked — green line under the title
+- [ ] Deck open at the cover
+- [ ] Terminal ready, command typed, not entered
+- [ ] Backup recording open in another tab
+- [ ] Model is a **lite** one if running live. Measured: gemini-3.8-flash takes
+      ~22s per action because it thinks on every call; gemini-3.1-flash-lite
+      takes ~1.2s. The default is already the fast one — do not 'upgrade' it.
 
 ---
 
-### 1 — The problem (40s, no screen)
+### 1 — Northwind, and what went wrong (60s, deck)
 
-Companies are giving agents real permissions: read the customer database,
-send email, write to production. Almost all of them can tell you what an
-agent did afterwards, from a log. Almost none can stop it in the moment.
+Set the scene from the deck: Northwind Health, member services, four thousand
+emails a week, three agents put on the dull sixty per cent. Then what they can
+touch — member records, the live database, email, the claims API — and the
+line that carries the whole talk: **every one of those is also a way to cause
+harm.**
+
+Then the leak. A member asked for her records, so the agent sent them. Read
+the gmail address out loud. Every step the agent took was reasonable and the
+outcome was a breach.
 
 Say the line: **a log is a record of a decision that already happened.**
 
 ### 2 — The console, empty (15s)
 
-Open the Live screen. Nothing on it. Point out the three agents sitting idle
-and the four policies behind them.
+The last deck slide opens it. Nothing on the screen — this is Northwind's
+console at the start of a shift. Point out the policies behind it on the
+Policies tab if you want, then come back to Live.
 
 ### 3 — Start the agents (45s)
 
-Run `python main.py --mode live --provider gemini` in the terminal.
+Switch to the terminal and press Enter on the command already typed there.
 
 Say nothing for about fifteen seconds and let the screen fill on its own.
 **Do not touch the mouse.** The whole argument is that nobody is typing.
