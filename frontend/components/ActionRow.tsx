@@ -65,6 +65,13 @@ export function ActionRow({ action, isNewest }: { action: Action; isNewest?: boo
     action.result === null && action.verdict !== 'blocked' && action.verdict !== 'held';
   const note = holdNote(action);
 
+  // Ordinary work is quiet. An allowed action is the normal case, not an
+  // achievement, so it gets no lamp at all — an unlit hairline, dimmer text
+  // and less height. That is what leaves the stopped and held rows as the
+  // only things on screen with colour, which is the whole point of an
+  // annunciator panel and was being undone by giving every row a green bar.
+  const quiet = action.verdict === 'allowed';
+
   useEffect(() => {
     if (!isNewest || reducedMotion) return;
     flash.setValue(1);
@@ -82,7 +89,12 @@ export function ActionRow({ action, isNewest }: { action: Action; isNewest?: boo
       }}
     >
       {/* Edge bar: the lamp for this row. It flashes once as the row arrives. */}
-      <View style={{ width: 3, backgroundColor: verdictColor[action.verdict] }} />
+      <View
+        style={{
+          width: 3,
+          backgroundColor: quiet ? color.line : verdictColor[action.verdict],
+        }}
+      />
       <Animated.View
         style={{
           width: 3,
@@ -92,15 +104,30 @@ export function ActionRow({ action, isNewest }: { action: Action; isNewest?: boo
         }}
       />
 
-      <View style={{ flex: 1, paddingVertical: space.sm, paddingHorizontal: space.md }}>
+      <View
+        style={{
+          flex: 1,
+          paddingVertical: quiet ? 5 : space.md,
+          paddingHorizontal: space.md,
+        }}
+      >
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
           <Text style={{ ...type.machineSmall, color: color.faint, width: 62 }}>
             {clockTime(action.created_at)}
           </Text>
-          <Text style={{ ...type.label, color: color.muted, width: 104 }} numberOfLines={1}>
+          <Text
+            style={{ ...type.label, color: quiet ? color.faint : color.muted, width: 104 }}
+            numberOfLines={1}
+          >
             {action.agent_name}
           </Text>
-          <Text style={{ ...type.machine, color: color.text, marginRight: space.md }}>
+          <Text
+            style={{
+              ...(quiet ? type.machineSmall : type.machine),
+              color: quiet ? color.muted : color.text,
+              marginRight: space.md,
+            }}
+          >
             {action.tool_name}
           </Text>
           <Text

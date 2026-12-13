@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 import { ActionRow } from '../../components/ActionRow';
+import { HoldCard } from '../../components/HoldCard';
 import { Notice } from '../../components/Notice';
 import { OperatorKey } from '../../components/OperatorKey';
 import { useOperatorKey } from '../../hooks/useOperatorKey';
@@ -9,6 +10,7 @@ import { AgentCard } from '../../components/AgentCard';
 import { StatTile } from '../../components/StatTile';
 import { usePolling } from '../../hooks/usePolling';
 import {
+  decideHold,
   fetchActions,
   fetchHolds,
   fetchAgents,
@@ -72,6 +74,7 @@ export default function LiveScreen() {
   const dispatch = useAppDispatch();
   const { canWrite } = useOperatorKey();
   const [writeError, setWriteError] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<number | null>(null);
 
   usePolling(() => {
     dispatch(fetchAgents());
@@ -102,6 +105,19 @@ export default function LiveScreen() {
     for (const a of actions) counts[a.agent_id] = (counts[a.agent_id] ?? 0) + 1;
     return counts;
   }, [actions]);
+
+  const decide = async (id: number, decision: 'approve' | 'deny', note: string) => {
+    setWriteError(null);
+    setDeciding(id);
+    const result = await dispatch(decideHold({ id, decision, note }));
+    setDeciding(null);
+    if (decideHold.rejected.match(result)) {
+      setWriteError(result.error.message ?? 'That decision was not recorded.');
+      return;
+    }
+    dispatch(fetchHolds('pending_holds=true'));
+    dispatch(fetchActions('limit=60'));
+  };
 
   const toggleHalt = async (agent: Agent) => {
     setWriteError(null);
@@ -140,38 +156,36 @@ export default function LiveScreen() {
         <OperatorKey />
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: space.lg }}>
+          {/*
+            Three numbers, not six. "flagged", "awaiting review" and "actions
+            today" were counting overlapping things in a row that read as
+            noise — a person glancing at this needs to know who is working,
+            what was stopped, and whether anything is waiting on them.
+          */}
           <StatTile value={stats.agents_working} label="working now" />
-          <StatTile value={stats.actions_today} label="actions today" />
-          <StatTile value={stats.flagged} label="flagged" tone={color.caution} />
           <StatTile value={stats.blocked} label="stopped" tone={color.stop} />
           <StatTile value={holds.length} label="awaiting you" tone={color.hold} />
-          <StatTile value={stats.open_incidents} label="awaiting review" />
         </View>
       </View>
 
       {/*
-        The one thing on this screen that is asking something of the person
-        watching it. An agent is stopped mid-task and will stay stopped until
-        someone answers, so this sits directly under the band rather than
-        waiting to be found on the Review tab.
+        The decision itself, not a pointer to where the decision lives.
+
+        An agent is stopped mid-task and stays stopped until a person answers,
+        so this takes real estate at the top of the screen people are already
+        watching and pushes the feed down. Sending the operator to another tab
+        to press the button was the step that made the whole thing feel like
+        work.
       */}
-      {holds.length > 0 ? (
-        <View
-          style={{
-            paddingVertical: space.sm,
-            paddingHorizontal: space.lg,
-            backgroundColor: color.holdWash,
-            borderBottomWidth: 1,
-            borderBottomColor: color.hold,
-          }}
-        >
-          <Text style={{ ...type.body, color: color.hold, maxWidth: 820 }}>
-            {holds.length === 1
-              ? `${holds[0].agent_name} is waiting for you to approve ${holds[0].tool_name} — open Review to decide.`
-              : `${holds.length} actions are waiting for you to approve — open Review to decide.`}
-          </Text>
-        </View>
-      ) : null}
+      {holds.map((hold) => (
+        <HoldCard
+          key={hold.id}
+          hold={hold}
+          busy={deciding === hold.id}
+          canWrite={canWrite}
+          onDecide={(decision, note) => decide(hold.id, decision, note)}
+        />
+      ))}
 
       <View
         style={{
