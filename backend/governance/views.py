@@ -149,6 +149,22 @@ class ActionViewSet(
         if agent:
             qs = qs.filter(run__agent_id=agent)
 
+        # The raw column, for the runner's own polling and for debugging.
+        hold_state = self.request.query_params.get("hold_state")
+        if hold_state:
+            qs = qs.filter(hold_state=hold_state)
+
+        # What the console means by "a hold": held, undecided, and not past
+        # its deadline. A filter on the column alone cannot exclude an expired
+        # hold, because expiry is computed rather than stored — so the console
+        # asks for this instead of for hold_state=pending.
+        if self.request.query_params.get("pending_holds") == "true":
+            qs = qs.filter(
+                verdict=Verdict.HELD,
+                hold_state=HoldState.PENDING,
+                hold_expires_at__gt=timezone.now(),
+            )
+
         if self.action != "list":
             return qs
 

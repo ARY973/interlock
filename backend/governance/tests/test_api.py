@@ -465,3 +465,72 @@ def test_the_runner_cannot_set_its_own_hold_state(client, run):
 
     action.refresh_from_db()
     assert action.hold_state == HoldState.PENDING
+
+
+# --- finding pending holds ----------------------------------------------------
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_an_expired_hold(client, run):
+    live = make_held_action(run)
+    dead = make_held_action(run, expires_in_seconds=-1)
+
+    ids = [a["id"] for a in client.get("/api/actions/?pending_holds=true").json()]
+
+    assert live.id in ids
+    assert dead.id not in ids
+
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_a_decided_hold(client, run):
+    make_held_action(run, hold_state=HoldState.APPROVED)
+
+    assert client.get("/api/actions/?pending_holds=true").json() == []
+
+
+@pytest.mark.django_db
+def test_pending_holds_excludes_actions_that_were_never_held(client, run):
+    make_action(run, 1)
+
+    assert client.get("/api/actions/?pending_holds=true").json() == []
+
+
+@pytest.mark.django_db
+def test_pending_holds_composes_with_the_agent_filter(client, run):
+    mine = make_held_action(run)
+    other_agent = Agent.objects.create(name="escalations-agent", role="Invoices")
+    other_run = Run.objects.create(agent=other_agent, goal="Reconcile")
+    theirs = make_held_action(other_run)
+
+    ids = [
+        a["id"]
+        for a in client.get(
+            f"/api/actions/?pending_holds=true&agent={run.agent_id}"
+        ).json()
+    ]
+
+    assert ids == [mine.id]
+    assert theirs.id not in ids
+
+
+@pytest.mark.django_db
+def test_pending_holds_composes_with_the_run_filter(client, run):
+    mine = make_held_action(run)
+    other_run = Run.objects.create(agent=run.agent, goal="A different goal")
+    make_held_action(other_run)
+
+    ids = [
+        a["id"]
+        for a in client.get(f"/api/actions/?pending_holds=true&run={run.id}").json()
+    ]
+
+    assert ids == [mine.id]
+
+
+@pytest.mark.django_db
+def test_hold_state_filters_the_raw_column(client, run):
+    """The runner polls the stored value; the console wants the computed one."""
+    dead = make_held_action(run, expires_in_seconds=-1)
+
+    ids = [a["id"] for a in client.get("/api/actions/?hold_state=pending").json()]
+
+    assert dead.id in ids
