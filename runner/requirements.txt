@@ -4,5 +4,13 @@ pytest>=8.0
 # Model providers. Gemini is the demo path; Claude proves the governance
 # layer is model-agnostic. Both are optional at runtime — `--mode scripted`
 # needs neither.
-google-genai>=1.0
-anthropic>=0.40
+#
+# The floors are real, not decorative. gemini.py uses the Interactions API
+# (client.interactions.create, FunctionCallStep, previous_interaction_id),
+# which does not exist before 2.33 — an older install fails with
+# "'Client' object has no attribute 'interactions'" the moment a run opens,
+# which is a confusing way to lose a demo. claude.py uses tool_use blocks as
+# they settled in 2.x. Verified against google-genai 2.33.0 and anthropic
+# 2.20.0 on Python 3.10.
+google-genai>=2.33
+anthropic>=2.20
