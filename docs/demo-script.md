@@ -207,6 +207,37 @@ Switch the rule back on at the end.
 > step, roughly 45–90 seconds later. Fighting that on stage would look like
 > something is broken. Talking over it looks like confidence.
 
+### 9 — Where it honestly stands (45s) — back to the deck
+
+Leave the console and go back to the deck's last slide. **Do not let the demo
+just stop** — a demo that trails off takes the ending away from you and gives
+it to whoever asks the first question.
+
+Say the heading as a sentence: **this is not production ready, and here is
+exactly what is missing.** Then the three, in this order, because it is the
+order of how much they matter:
+
+- **Nobody's name is on a decision.** Approving works, but everyone who
+  approves is the same anonymous operator. The column for who decided exists
+  and is permanently empty. Governance without attribution is half a product.
+- **The agents run on my laptop.** In a real deployment they run continuously
+  on a server and restart when they crash.
+- **A hold only reaches an open browser tab.** At 2am nobody is watching, so
+  the agent waits five minutes and gives up. Holds need to reach a person by
+  email or phone.
+
+Then the repo, and the one claim worth standing behind: **there is exactly
+one line in the runner that executes a tool, and it cannot be reached without
+a verdict.**
+
+Then stop talking. Do not summarise — the demo was the summary. Naming your
+own gaps precisely is a stronger finish than claiming there are none, and it
+hands the room a question to ask instead of a silence.
+
+> If someone asks "so is it usable today?": yes, by a team that controls all
+> its own agents and has someone watching during working hours. No, by anyone
+> who needs to prove to a regulator who approved what.
+
 ---
 
 ## If something breaks
