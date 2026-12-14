@@ -43,13 +43,15 @@ stays unlocked — automating it would mean putting the key where a script can
 read it. And it does not start the agents, because that is a beat of the
 demo, not setup.
 
-**Then, in front of the room, the only command you type:**
+**Then start the runner, still during setup, and leave it alone:**
 
 ```
 bash scripts/demo-run.sh
 ```
 
-Have it typed and waiting before you begin. It picks live or scripted by
+It will print ` halted` over and over, because the agents are on the bench.
+That is correct. Leave the terminal running and do not touch it again — you
+start the agents from the console, with Resume, in front of the room. It picks live or scripted by
 what the machine can actually do rather than what you hoped at 3pm, says
 which it chose, and starts support-agent and billing-agent four seconds
 apart — two agents, so the handoff between them is visible, and not three,
@@ -64,7 +66,8 @@ press Enter → switch back and let the screen fill.
 - [ ] `demo-setup.sh` run, five policies listed, all `on`, API answered
 - [ ] Console unlocked — green line under the title
 - [ ] Deck open at the cover
-- [ ] `bash scripts/demo-run.sh` typed in the terminal, not entered
+- [ ] `bash scripts/demo-run.sh` **already running**, printing ` halted` on a loop
+- [ ] Both agents visible in the console as halted, feed empty
 - [ ] Backup recording open in another tab
 - [ ] Model is a **lite** one if running live. Measured: gemini-3.8-flash takes
       ~22s per action because it thinks on every call; gemini-3.1-flash-lite
@@ -92,9 +95,22 @@ The last deck slide opens it. Nothing on the screen — this is Northwind's
 console at the start of a shift. Point out the policies behind it on the
 Policies tab if you want, then come back to Live.
 
-### 3 — Start the agents (45s)
+### 3 — Start the agents (45s) — from the console, not the terminal
 
-Switch to the terminal and press Enter on the command already typed there.
+Both agents are sitting on the bench, halted, because `demo-setup.sh` created
+them that way and the runner has been ticking harmlessly since before you
+walked in. **Press Resume on support-agent's card.** That is what starts it.
+
+No terminal, no window switching, and the room sees you start the fleet.
+
+Resume **billing-agent** a few seconds later — about the time support-agent's
+email gets stopped. Staggering them means the red row and the blue card do
+not arrive on top of each other, and it is you deciding when, rather than the
+clock.
+
+> If pressing Resume does nothing: the runner is not running. It should have
+> been started during setup and should be printing ` halted` over and over.
+> That is the one thing that has to be true before you begin.
 
 Say nothing for about fifteen seconds and let the screen fill on its own.
 **Do not touch the mouse.** The whole argument is that nobody is typing.

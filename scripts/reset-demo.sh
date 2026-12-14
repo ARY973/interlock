@@ -16,7 +16,7 @@ ENV_FILE="$ROOT/runner/.env"
 
 [ -f "$ENV_FILE" ] || { echo "No runner/.env — cannot find the API URL or key."; exit 1; }
 
-API="$(grep -E '^INTERLOCK_API_URL=' "$ENV_FILE" | cut -d= -f2- | tr -d '\r\n"' )"
+API="${INTERLOCK_API_URL:-$(grep -E '^INTERLOCK_API_URL=' "$ENV_FILE" | cut -d= -f2- | tr -d '\r\n"' )}"
 KEY="$(grep -E '^INTERLOCK_API_KEY=' "$ENV_FILE" | cut -d= -f2- | tr -d '\r\n"' )"
 API="${API%/}"
 
