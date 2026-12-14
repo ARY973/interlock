@@ -58,8 +58,9 @@ apart — two agents, so the handoff between them is visible, and not three,
 because three interleaved in one feed is where this stopped being readable.
 
 **Then the order on the day:** deck slides 1 to 8 (about two minutes) → the
-link on the last slide opens the console, empty → switch to the terminal and
-press Enter → switch back and let the screen fill.
+link on the last slide opens the console, empty → press Resume on
+support-agent, then on billing-agent a few seconds later → say nothing and
+let the screen fill. You never leave the browser.
 
 **Before you walk in**
 
@@ -151,10 +152,11 @@ what did not leave the building.
 
 ### 5b — The one where you decide (90s)
 
-A minute or so after the refused email, an agent reaches
-`write_database` on `customers_prod`. It does not go through, and it is not
-refused either. A **blue** row appears, the Live screen grows a band saying
-the agent is waiting for you, and the terminal prints `HOLD` instead of `ok`.
+Shortly after the refused email, billing-agent reaches `write_database` on
+`customers_prod`. It does not go through, and it is not refused either. A
+**blue card jumps to the top of the screen** — the whole layout changes shape
+— and billing-agent's own card goes blue and still, saying *stopped, waiting
+for you to decide*.
 
 Let it sit there for a beat before you say anything. The agent has stopped.
 Nothing is happening. That silence is the demo.
@@ -174,8 +176,9 @@ reason, and the time remaining.
 
 Type a short note — *"checked the credit, go ahead"* — and press **Approve**.
 
-Switch back to Live. Within one tick the row turns green and the result
-arrives. Say the line: **the agent did what you decided, not what it wanted.**
+Within a tick the agent's card goes from blue back to working, the row turns
+green, and the result arrives. Say the line: **the agent did what you
+decided, not what it wanted.**
 
 If you have time, let the next one hold and press **Deny** with a reason. The
 agent is told a human denied it, in those words, and moves on to something
